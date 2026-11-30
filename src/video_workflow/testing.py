@@ -23,6 +23,8 @@ from .models import (
     ComplianceIssue,
     ContentPlan,
     ContentPlanDay,
+    Episode,
+    EpisodeLine,
     FactCheck,
     HookOption,
     HookSet,
@@ -151,6 +153,7 @@ def demo_content(shots: int = 2, duration: int = 3) -> dict:
                         "prefer crawling.", skip=False, why="answers the question from the script"),
             ReplyOption(index=1, reply="Noted! The pistol shrimp snaps a bubble hotter than the Sun's surface — "
                         "we'll take a look 🦐", skip=False, why="a request we can answer honestly")]),
+        Episode: sample_episode(),
         CompilationCopy: CompilationCopy(title="This Week's Wildest Animal Facts, Counted Down (#1 Will Surprise You)",
                                          description="Our best Shorts of the week in one place, from #5 to the one "
                                                      "everyone shared.", tags=["animal facts", "octopus", "biology"]),
@@ -543,3 +546,40 @@ class SimulatedHiggsfield:
                            {**j, "status": "completed", "results": [{"url": f"https://cdn.sim/{j['job_id']}.{ext}"}]})
             return {"jobs": out}
         raise ValueError(f"unknown tool {name}")
+
+
+# ---- the animated series: a scripted episode, a synthetic voice and a stand-in for the browser recorder ----
+def sample_episode() -> Episode:
+    def line(who, text, emotion="neutral", beat="none", callout=""):
+        return EpisodeLine(speaker=who, text=text, emotion=emotion, beat=beat, callout=callout)
+    return Episode(title="The Fish Who Couldn't Glow", hook="Everyone glows. Except her.",
+                   lines=[line("DOT", "Glim! The Glow Parade is starting. Light up!", "excited"),
+                          line("GLIM", "Okay, okay. Here goes!", "determined", "strain"),
+                          line("GLIM", "Nothing. Again.", "sad"),
+                          line("VILLAIN", "Such... pretty... little lights.", "neutral", "danger"),
+                          line("GLIM", "Everybody! Lights off!", "shout", "lights_off"),
+                          line("DOT", "Glim... look at your lure!", "whisper", "glow"),
+                          line("GLIM", "I'm glowing!", "excited", "celebrate", "GLOW")],
+                   fact="Baby anglerfish are born without their glow.",
+                   fact_detail="Scientists think they pick up their light-making bacteria from the sea around them.",
+                   question="Would you rather glow or hide?", caption="The only fish in the deep that can't glow...",
+                   hashtags=["anglerfish", "deepsea", "animation"])
+
+
+def fake_speak(text: str, voice: str, speed: float):
+    """A synthetic voice: a syllable-rate tone, about as long as the line would take to say."""
+    import numpy as np
+    sr = 24000
+    t = np.arange(int(sr * (0.25 + 0.07 * len(text.split())))) / sr
+    return (0.3 * np.sin(2 * np.pi * 220 * t) * (0.5 + 0.5 * np.sin(2 * np.pi * 4 * t))).astype("float32"), sr
+
+
+def fake_record(work, frames) -> int:
+    """Stands in for headless Chromium: plain frames, exactly as many as the episode needs."""
+    import json as _json
+    import subprocess as _sp
+    n = int(round(_json.loads((work / "episode.json").read_text("utf-8"))["duration"] * 30))
+    frames.mkdir(parents=True, exist_ok=True)
+    _sp.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", "color=c=0x0a2236:s=108x192:r=30", "-frames:v", str(n),
+             "-start_number", "0", str(frames / "f%05d.jpg")], check=True)
+    return n

@@ -70,6 +70,32 @@ class CastMember(BaseModel):
     catchphrase: str = Field(description="A short line they say at most once a video ('' if none)")
 
 
+EMOTIONS = ("neutral", "happy", "excited", "curious", "sad", "scared", "determined", "whisper", "shout")
+EPISODE_BEATS = ("none", "strain", "danger", "lights_off", "glow", "celebrate")
+
+
+class EpisodeLine(BaseModel):
+    speaker: str = Field(description="Who speaks: a cast name in CAPS (e.g. GLIM, DOT), VILLAIN, or NARR for the narrator")
+    text: str = Field(description="What they say: natural, punchy, under 14 words")
+    emotion: str = Field(description="How they say it, one of: " + ", ".join(EMOTIONS))
+    beat: str = Field(description="Story event that happens right after this line, one of: " + ", ".join(EPISODE_BEATS)
+                                  + " (none for most lines)")
+    callout: str = Field(description="Big on-screen text during this line, e.g. a number like '1,000x' or 1-3 words; "
+                                     "empty string for most lines")
+
+
+class Episode(BaseModel):
+    """One episode of the channel's animated series (rendered locally, no video credits)."""
+    title: str = Field(description="Video title under 70 characters: curiosity first, no clickbait lies")
+    hook: str = Field(description="On-screen hook for the first 2 seconds, under 8 words")
+    lines: list[EpisodeLine] = Field(description="8-14 lines of dialogue that tell the story")
+    fact: str = Field(description="The real, well-established fact the episode is about: end-card headline under 12 words")
+    fact_detail: str = Field(description="One supporting sentence under 22 words; hedge ('scientists think') if unsettled")
+    question: str = Field(description="A question viewers answer in the comments, under 12 words")
+    caption: str = Field(description="Post caption without hashtags, under 150 characters")
+    hashtags: list[str] = Field(description="5-8 hashtags without the # sign")
+
+
 class CastPlan(BaseModel):
     style: Literal["Classic 3D", "Painterly 3D", "CGI", "Noir 3D", "Anime", "2.5D", "Furry", "Classic 2D",
                    "Painterly 2D", "Realism"] = Field(description="One look for the whole cast")
@@ -534,7 +560,7 @@ class Event(BaseModel):
 class ContentItem(BaseModel):
     id: str = Field(default_factory=lambda: uuid.uuid4().hex[:10])
     channel: str
-    kind: Literal["short", "compilation"] = "short"
+    kind: Literal["short", "compilation", "cartoon"] = "short"
     platforms: list[str] | None = None      # where this one goes (None: publish.platforms)
     compiled_from: list[str] = Field(default_factory=list)   # a compilation's Shorts, in order
     experiment: dict[str, str] | None = None   # {"id": ..., "arm": ...} when this video is part of an A/B test

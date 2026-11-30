@@ -207,6 +207,17 @@ class AutopilotFlow:
                 except Exception as exc:              # no cast is no reason to skip the day's video
                     log.warning("casting failed: %s", exc)
         report = self.autopilot_fill()
+        cc = self.config.cartoon
+        if cc.enabled and cc.per_day > 0 and not self.autopilot_paused:
+            made = []
+            while self.cartoons_today() < cc.per_day:
+                try:
+                    made.append(self.make_cartoon().id)
+                except Exception as exc:              # an episode that fails never stops the day
+                    log.warning("cartoon episode failed: %s", exc)
+                    break
+            if made:
+                report["cartoons"], report["active"] = made, True
         if cast_made:
             report["cast"] = cast_made
         if report["active"] and self.compilation_due():

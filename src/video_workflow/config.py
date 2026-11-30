@@ -530,6 +530,36 @@ class RuntimeConfig(BaseModel):
     daily_credit_budget: float = 1000  # alert when Higgsfield spend in a day passes this
 
 
+class CartoonVoice(BaseModel):
+    voice: str                      # a Kokoro voice id (af_heart, am_puck, bf_emma, ...)
+    speed: float = 1.0
+    pitch: float = 0.0              # semitones; formants move with it, so +3 sounds younger/smaller
+    villain: bool = False           # a deep echo and a sub-octave growl under the voice
+
+
+class CartoonConfig(BaseModel):
+    """The animated series: the LLM writes a short episode (~300 tokens); voices (Kokoro, local), lip-sync,
+    the 3D scene (scenes/cartoon), score and the final reel are all made on this machine — no video credits.
+    Setup once: `vw cartoon setup` (voice model + scene libraries). See docs/CARTOON.md."""
+    enabled: bool = False
+    per_day: int = 1                # episodes the autopilot makes per day (0 = only on demand: vw cartoon make)
+    series: str = "Glim & Dot"
+    cast: str = ("GLIM - a baby anglerfish with big amber eyes and a glowing lure; shy, brave, curious. "
+                 "DOT - her best friend, a chubby silver lanternfish with glowing belly dots; loud, funny, loyal.")
+    tts_dir: str = "models/kokoro"
+    voices: dict[str, CartoonVoice] = Field(default_factory=lambda: {
+        "GLIM": CartoonVoice(voice="af_heart", speed=1.02, pitch=3.5),
+        "DOT": CartoonVoice(voice="am_puck", speed=1.07, pitch=3.0),
+        "VILLAIN": CartoonVoice(voice="am_onyx", speed=0.8, pitch=-4.0, villain=True),
+        "NARR": CartoonVoice(voice="bf_emma", speed=0.94),
+    })
+    voice_fx: bool = True           # pitch/echo treatments (needs ffmpeg with rubberband)
+    shards: int = 3                 # parallel browsers recording frames
+    crf: int = 17
+    brand: str = "MIND BLOWN DAILY · FOLLOW FOR MORE"
+    hashtags: list[str] = Field(default_factory=lambda: ["animation", "deepsea", "science", "storytime", "anglerfish"])
+
+
 class AppConfig(BaseModel):
     channel: ChannelConfig
     video: VideoConfig = Field(default_factory=VideoConfig)
@@ -553,6 +583,7 @@ class AppConfig(BaseModel):
     quality: QualityConfig = Field(default_factory=QualityConfig)
     content: ContentConfig = Field(default_factory=ContentConfig)
     characters: CharactersConfig = Field(default_factory=CharactersConfig)
+    cartoon: CartoonConfig = Field(default_factory=CartoonConfig)
 
     @classmethod
     def load(cls, path: str | Path) -> AppConfig:

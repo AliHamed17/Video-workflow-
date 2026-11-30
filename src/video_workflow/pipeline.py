@@ -38,6 +38,7 @@ from .agents import (
     ComplianceReviewer,
     Critic,
     Director,
+    EpisodeWriter,
     FactChecker,
     GrowthAnalyst,
     HookLab,
@@ -56,6 +57,7 @@ from .agents.planner import Planner
 from .config import AppConfig
 from .flows import (
     AutopilotFlow,
+    CartoonFlow,
     CastFlow,
     CommunityFlow,
     CompilationFlow,
@@ -85,7 +87,7 @@ __all__ = ["ORDER", "STOP_STAGES", "Pipeline"]
 
 @dataclass
 class Pipeline(TrendFlow, ViralFlow, AutopilotFlow, GrowthFlow, CommunityFlow, CompilationFlow, SoundFlow,
-               ExperimentFlow, SponsorFlow, CastFlow, ReportingFlow):
+               ExperimentFlow, SponsorFlow, CastFlow, CartoonFlow, ReportingFlow):
     config: AppConfig
     store: Store
     router: LLMRouter
@@ -118,6 +120,7 @@ class Pipeline(TrendFlow, ViralFlow, AutopilotFlow, GrowthFlow, CommunityFlow, C
         self.community_manager = CommunityManager(self.config, self.router)
         self.pitch_writer = PitchWriter(self.config, self.router)
         self.casting = CastingDirector(self.config, self.router)
+        self.episodes = EpisodeWriter(self.config, self.router)
         self.notifier = self.notifier or Dispatcher([LogNotifier()])
         self.tracer = self.tracer or Tracer(self.store)
         self.router.listeners.append(self._on_llm_call)

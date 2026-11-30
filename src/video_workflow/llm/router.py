@@ -116,7 +116,7 @@ class LLMRouter:
     FALLBACK_TASK = {"hooks": "scripting", "factcheck": "review", "visual_qa": "review",
                      "translate": "packaging", "planning": "ideation",
                      "viral": "ideation", "trends": "ideation", "growth": "ideation", "compliance": "review", "community": "packaging", "sponsor": "packaging",
-                     "casting": "ideation"}
+                     "casting": "ideation", "episode": "scripting"}
 
     def candidates(self, task: str) -> list[tuple[str, str]]:
         route = (self.config.routes.get(task) or self.config.routes.get(self.FALLBACK_TASK.get(task, ""))

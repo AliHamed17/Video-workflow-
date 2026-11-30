@@ -1,0 +1,6 @@
+{
+  "name": "video-workflow-scenes",
+  "private": true,
+  "description": "Real-time 3D scenes recorded frame by frame into reels (cartoon series). Rendered by headless Chromium (Playwright).",
+  "dependencies": { "three": "0.169.0" }
+}

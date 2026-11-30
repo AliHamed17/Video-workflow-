@@ -24,14 +24,20 @@ openai = ["openai>=1.66"]
 gemini = ["google-genai>=1.0"]
 mcp = ["mcp>=2.0"]
 cloud = ["psycopg[binary]>=3.2"]
+cartoon = ["kokoro-onnx>=0.4", "soundfile>=0.12", "numpy>=1.26"]   # the animated series (local voices)
 all = [
   "cryptography>=42",   # encrypts rotated platform tokens carried between machines (cloud vault)
   "anthropic>=2.8",
   "openai>=1.66",
   "google-genai>=1.0",
   "mcp>=2.0",
+  "kokoro-onnx>=0.4",   # the animated series: local voices
+  "soundfile>=0.12",
+  "numpy>=1.26",
 ]
 dev = [
+  "numpy>=1.26",
+  "soundfile>=0.12",
   "pytest>=8.0",
   "ruff>=0.6",
 ]

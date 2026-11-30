@@ -992,5 +992,47 @@ def auth_youtube(port: int = 8765,
     console.print(f"YOUTUBE_REFRESH_TOKEN={token}", markup=False, highlight=False)
 
 
+cartoon_app = typer.Typer(help="The animated series: episodes written by the LLM, voiced and rendered locally (no video credits)")
+app.add_typer(cartoon_app, name="cartoon")
+
+
+@cartoon_app.command("setup")
+def cartoon_setup(config: ConfigOpt = None, data: DataOpt = Path("data")) -> None:
+    """One-time setup: the voice model (Kokoro, from Hugging Face) and the scene libraries (npm, in scenes/)."""
+    from .video.cartoon import setup_assets
+
+    pipe = _setup(config, data, publishers=False)
+    for line in setup_assets(pipe.config.cartoon):
+        console.print(line)
+
+
+@cartoon_app.command("write")
+def cartoon_write(topic: Annotated[str, typer.Option(help="What the episode is about (default: the writer picks)")] = "",
+                  out: Annotated[Path | None, typer.Option(help="Save the episode JSON here")] = None,
+                  config: ConfigOpt = None, data: DataOpt = Path("data")) -> None:
+    """Write one episode (one small LLM call) without rendering it."""
+    pipe = _setup(config, data, publishers=False)
+    ep = pipe.write_episode(topic)
+    if out:
+        out.write_text(ep.model_dump_json(indent=1), "utf-8")
+    console.print(f"[bold]{ep.title}[/]  —  hook: {ep.hook}")
+    for ln in ep.lines:
+        console.print(f"  {ln.speaker:7} ({ln.emotion}{', ' + ln.beat if ln.beat != 'none' else ''}) {ln.text}", markup=False)
+    console.print(f"Real fact: {ep.fact} {ep.fact_detail}\nAsk: {ep.question}", markup=False)
+
+
+@cartoon_app.command("make")
+def cartoon_make(topic: Annotated[str, typer.Option(help="What the episode is about (default: the writer picks)")] = "",
+                 script: Annotated[Path | None, typer.Option(help="Render this episode JSON instead of writing one")] = None,
+                 config: ConfigOpt = None, data: DataOpt = Path("data")) -> None:
+    """Write, voice, render and score one episode; it lands at 'edited', ready to publish."""
+    from .models import Episode
+
+    pipe = _setup(config, data, publishers=False)
+    ep = Episode.model_validate_json(script.read_text("utf-8")) if script else None
+    item = pipe.make_cartoon(topic, ep)
+    console.print(f"[green]Episode ready[/] {item.id}: {item.idea.title}\n{item.final_video}")
+
+
 if __name__ == "__main__":  # pragma: no cover
     app()

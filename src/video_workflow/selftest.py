@@ -12,6 +12,7 @@ servers (an in-process fake API) — it costs nothing and needs no keys.
 
 from __future__ import annotations
 
+import json
 import shutil
 import subprocess
 import tempfile
@@ -422,6 +423,21 @@ def run(workdir: Path | None = None, config_path: Path = Path("config/channel.ex
                 f"≈{hf.estimate(shots):.0f} hybrid, ≈{budget.estimate(shots):.0f} as stills, 0 with Pexels stock "
                 f"({len(sources)} clips, none repeated)")
 
+    def cartoon():
+        from .testing import fake_record, fake_speak
+        from .video.cartoon import CartoonRenderer
+
+        pipe.config.cartoon.voice_fx = False
+        pipe.cartoon_renderer = lambda: CartoonRenderer(pipe.config.cartoon, speak=fake_speak, record=fake_record)
+        item = pipe.make_cartoon("why baby anglerfish can't glow")
+        assert item.stage == Stage.EDITED and item.kind == "cartoon" and Path(item.final_video).exists(), item
+        tl = json.loads((Path(item.final_video).parent / "episode.json").read_text("utf-8"))
+        assert tl["events"]["fact"] > tl["events"]["party"] and max(tl["mouth"]["GLIM"]) > 0.5, tl["events"]
+        item.move(Stage.REJECTED, "self-test episode")           # keep it out of the later publish/autopilot steps
+        store.save(item)
+        return (f"episode '{item.idea.title}': {len(tl['lines'])} voiced lines with lip-sync, events "
+                f"{', '.join(sorted(tl['events']))}, scored and rendered ({tl['duration']:.1f}s), ready to publish")
+
     def characters():
         from . import cast as cast_mod
         from .video.base import keyframe_params, video_params
@@ -746,6 +762,7 @@ def run(workdir: Path | None = None, config_path: Path = Path("config/channel.ex
         ("Better videos: beats, kinetic captions, transitions, morphs", better_videos),
         ("Cheaper videos + covers: hybrid/stills, stock footage, thumbnails", cheaper_videos),
         ("Characters: a cast with sheets, voices and references", characters),
+        ("Cartoon series: an episode written, voiced, lip-synced and rendered locally", cartoon),
         ("Alerts", alerts),
         ("Daily digest", digest),
         ("Dashboard (all pages + APIs)", dashboard),

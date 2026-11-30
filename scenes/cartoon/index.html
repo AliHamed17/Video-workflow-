@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Cartoon episode</title>
+<style>
+html, body { margin: 0; width: 1080px; height: 1920px; overflow: hidden; background: #000; font-family: 'Inter', sans-serif; color: #fff; -webkit-font-smoothing: antialiased; }
+canvas { position: absolute; inset: 0; }
+#ui { position: absolute; inset: 0; pointer-events: none; }
+.vig { position: absolute; inset: 0; background: radial-gradient(ellipse at 50% 45%, rgba(0,0,0,0) 52%, rgba(0,0,0,.55)); }
+.hook { position: absolute; left: 60px; right: 60px; top: 150px; text-align: center; opacity: 0; }
+.hook small { display: block; font-size: 24px; letter-spacing: .34em; font-weight: 700; color: #ffd27a; margin-bottom: 18px; }
+.hook b { display: block; font-family: 'Inter Display', 'Inter', sans-serif; font-weight: 800; font-size: 92px; line-height: 1.04; letter-spacing: -.015em;
+  text-shadow: 0 6px 34px rgba(0,0,0,.6); }
+.sub { position: absolute; left: 70px; right: 70px; bottom: 300px; text-align: center; opacity: 0; }
+.sub .who { display: inline-block; font-size: 24px; font-weight: 800; letter-spacing: .26em; padding: 8px 18px; border-radius: 30px; margin-bottom: 14px; background: rgba(0,0,0,.45); }
+.sub .txt { font-size: 56px; font-weight: 700; line-height: 1.2; text-shadow: 0 3px 16px rgba(0,0,0,.9), 0 0 3px rgba(0,0,0,.8); }
+.sub .txt span { opacity: .28; }
+.sub .txt span.on { opacity: 1; }
+.sub.narr .txt { font-family: 'Caladea', serif; font-weight: 400; font-style: italic; font-size: 60px; }
+.callout { position: absolute; left: 0; right: 0; top: 430px; text-align: center; opacity: 0; font-family: 'Inter Display', 'Inter', sans-serif; font-weight: 900;
+  font-size: 170px; letter-spacing: -.03em; color: #ffe08a; text-shadow: 0 0 50px rgba(255,190,80,.55), 0 8px 30px rgba(0,0,0,.6); }
+.bubble { position: absolute; left: 0; top: 0; padding: 28px 44px; background: #fff; color: #0c1830; border-radius: 52px; font-weight: 900; font-size: 64px; max-width: 760px;
+  letter-spacing: .01em; transform-origin: 30% 120%; opacity: 0; box-shadow: 0 10px 40px rgba(0,0,0,.4); }
+.bubble::after { content: ''; position: absolute; left: 76px; bottom: -32px; border: 24px solid transparent; border-top: 36px solid #fff; border-bottom: 0; transform: skewX(-20deg); }
+.fade { position: absolute; inset: 0; background: #000; opacity: 0; }
+.end { position: absolute; inset: 0; opacity: 0; background: linear-gradient(rgba(0,4,12,.15), rgba(0,4,12,.84) 44%, rgba(0,4,12,.94)); }
+.end .box { position: absolute; left: 80px; right: 80px; top: 820px; }
+.end small { font-size: 24px; letter-spacing: .3em; font-weight: 700; color: #ffd27a; }
+.end h2 { margin: 18px 0 22px; font-family: 'Caladea', serif; font-weight: 700; font-size: 74px; line-height: 1.1; }
+.end p { margin: 0; font-size: 42px; line-height: 1.32; opacity: .9; }
+.end .q { margin-top: 44px; font-size: 40px; font-weight: 700; color: #7fe0ff; }
+.end .b { margin-top: 40px; font-size: 24px; letter-spacing: .3em; font-weight: 700; opacity: .75; }
+</style>
+<script type="importmap">
+{ "imports": { "three": "../node_modules/three/build/three.module.js", "three/addons/": "../node_modules/three/examples/jsm/" } }
+</script>
+</head>
+<body>
+<div id="ui">
+  <div class="vig"></div>
+  <div class="hook" id="hook"><small id="series"></small><b id="hookText"></b></div>
+  <div class="callout" id="callout"></div>
+  <div class="sub" id="sub"><div class="who" id="who"></div><div class="txt" id="txt"></div></div>
+  <div class="bubble" id="bubble"></div>
+  <div class="end" id="end"><div class="box"><small>REAL FACT</small><h2 id="fact"></h2><p id="detail"></p>
+    <div class="q" id="question"></div><div class="b" id="brand"></div></div></div>
+  <div class="fade" id="fade"></div>
+</div>
+<script type="module" src="cartoon.js"></script>
+</body>
+</html>

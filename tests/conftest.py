@@ -11,6 +11,7 @@ from video_workflow.models import (
     Claim,
     CompilationCopy,
     ComplianceCheck,
+    Episode,
     FactCheck,
     HookOption,
     HookSet,
@@ -29,7 +30,7 @@ from video_workflow.models import (
     SponsorPitch,
     YouTubeMeta,
 )
-from video_workflow.testing import ScriptedLLM, demo_content
+from video_workflow.testing import ScriptedLLM, demo_content, sample_episode
 
 requires_ffmpeg = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg not installed")
 
@@ -87,6 +88,7 @@ def default_responses(shots: int = 2) -> dict:
         FactCheck: FactCheck(overall="pass", claims=[Claim(claim="three hearts", verdict="solid", note="")]),
         ShotQA: ShotQA(score=8, matches_brief=True, issues=[], rerender=False, prompt_fix=""),
         ComplianceCheck: ComplianceCheck(verdict="pass", issues=[]),
+        Episode: sample_episode(),
         CastPlan: CastPlan(
             style="Classic 3D", style_notes="Feature-animation 3D: soft subsurface skin, rounded shapes, warm rim "
             "light, saturated teal-and-coral palette.",
