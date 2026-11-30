@@ -343,7 +343,7 @@ function dragonAt(t) {
   const a = T.danger, b = T.hunt, c = LN.drag1.t1 + 0.4;
   if (t < b) { const k = smooth(a, b, t) * 0.85 + clamp((t - a) / (b - a)) * 0.15; return [V(-14, 7, -88).lerp(V(-9, 5, -40), k), V(0.08, -0.03, 1)]; }
   if (t < c + 0.5) { const k = (t - b) / (c - b); return [V(-9, 5, -40).lerp(V(-9.6, 4.8, -32), k), V(-0.05, -0.02, 1)]; }
-  const p0 = T.off + 1.0, p1 = T.saved + 0.8;
+  const p0 = Math.min(T.off + 1.0, T.saved - 4.0), p1 = T.saved + 0.8;
   if (t < p0) return [V(-26, 5, -19), V(1, 0, 0.03)];
   if (t < p1) { const k = (t - p0) / (p1 - p0); return [V(-26, 5.1, -19.2).lerp(V(28, 4.2, -17.6), k), V(1, -0.02, 0.03)]; }
   const k = (t - p1) / 4; return [V(28, 4.2, -17.6).lerp(V(52, 3.2, -36), k), V(1, -0.03, -0.75)];
@@ -446,7 +446,7 @@ function yawFor(who, t, p, s) {
   const other = who === 'GLIM' ? D0 : G0;
   if (s.kind === 'dangerWide') return faceYaw(p, THREAT, 0);
   if (s.kind === 'darkWide') return faceYaw(p, C, 0);
-  if (t > T.danger && t < T.off + 0.5 && (s.kind === 'two' || s.kind === 'villain' || s.kind === 'wide')) return faceYaw(p, THREAT, 0.35);
+  if (t > T.danger && t < T.hunt && (s.kind === 'two' || s.kind === 'villain' || s.kind === 'wide')) return faceYaw(p, THREAT, 0.35);
   if (s.kind === 'pull') return faceYaw(p, shotCam, 0.2);
   return faceYaw(p, other, who === 'GLIM' ? 0.55 : 0.68);
 }
@@ -508,7 +508,7 @@ function animate(t) {
   // the crowd: idle, trembling in danger, dark, then a swirl around Glim
   const swirl = smooth(T.party, T.party + 2.5, t), fear = smooth(T.danger + 0.5, T.danger + 2, t) * (1 - smooth(T.saved, T.saved + 3, t));
   let glowSum = 0, n = 0, di = 0;
-  const center = C.clone().lerp(G0.clone().add(V(-0.8, 1.2, -1.5)), swirl);
+  const center = C.clone().lerp(G0.clone().add(V(-1.5, 1.5, -4.5)), swirl);
   for (const [i, f] of crowd.entries()) {
     const a2 = f.ph + t * f.sp * f.dir + swirl * t * 0.35 * f.dir, r = lerp(f.r, f.r * 1.4 + 1.6, swirl);
     _v.set(Math.cos(a2) * r, f.y * (1 - 0.3 * fear) + 0.2 * Math.sin(t * 1.1 + f.ph), Math.sin(a2) * r * 0.6).add(center);

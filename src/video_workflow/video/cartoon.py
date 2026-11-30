@@ -88,6 +88,8 @@ def layout(lines: list[dict], durations: list[float], start: float = 0.6, tail: 
         ev["panic"] = round(ev["villain_t1"] + 0.35, 3)
     if "off" in ev:
         ev["saved"] = round(ev["off"] + 5.0, 3)
+    elif villain:                                   # no lights-off: the villain swims away after its last line
+        ev["saved"] = round(villain[-1]["t1"] + 1.0, 3)
     if "glow" in ev:
         ev["look"] = round(ev["glow"] - 1.2, 3)
     return rows, ev, round(t + tail, 3)

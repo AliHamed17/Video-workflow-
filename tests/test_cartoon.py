@@ -31,6 +31,8 @@ def test_the_timeline_leaves_room_for_the_story():
     assert ev["strain"] == rows[1]["t1"] and ev["danger"] == rows[3]["t1"] and ev["off"] == pytest.approx(rows[4]["t1"] + 0.18)
     assert ev["hunt"] == rows[3]["t0"] and ev["saved"] == pytest.approx(ev["off"] + 5.0) and ev["look"] == pytest.approx(ev["glow"] - 1.2)
     assert total == pytest.approx(rows[-1]["t1"] + 1.8)
+    rows2, ev2, _ = _rows([("GLIM", "danger"), ("VILLAIN", "none"), ("VILLAIN", "none"), ("DOT", "celebrate")])
+    assert "off" not in ev2 and ev2["saved"] == pytest.approx(rows2[2]["t1"] + 1.0)        # the villain leaves after its last line
     _, calm, _ = _rows([("GLIM", "none"), ("DOT", "none")])
     assert calm == {}                                                                         # no beats, no events
 
