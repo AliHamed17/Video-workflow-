@@ -14,6 +14,7 @@ Setup once with `vw cartoon setup` (voice model + scene libraries); see docs/CAR
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import tempfile
 import threading
@@ -190,7 +191,7 @@ class CartoonRenderer:
             threading.Thread(target=server.serve_forever, daemon=True).start()
             try:
                 url = f"http://127.0.0.1:{server.server_address[1]}/scenes/cartoon/index.html?ep=/work/episode.json"
-                shards = max(1, self.cfg.shards)
+                shards = self.cfg.shards or max(1, (os.cpu_count() or 2) - 1)
                 procs = [subprocess.Popen(["node", str(self.scenes / "capture.js"), url, str(frames), "1080", "1920", str(FPS), "-", "-",
                                            f"--shard={k}/{shards}"], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
                          for k in range(shards)]

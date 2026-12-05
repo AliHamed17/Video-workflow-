@@ -554,7 +554,8 @@ class CartoonConfig(BaseModel):
         "NARR": CartoonVoice(voice="bf_emma", speed=0.94),
     })
     voice_fx: bool = True           # pitch/echo treatments (needs ffmpeg with rubberband)
-    shards: int = 3                 # parallel browsers recording frames
+    shards: int = 0                 # parallel browsers recording frames (0 = one per CPU core, minus one)
+    factcheck: bool = True          # check every written episode's science; one rewrite if it fails
     crf: int = 17
     brand: str = "MIND BLOWN DAILY · FOLLOW FOR MORE"
     hashtags: list[str] = Field(default_factory=lambda: ["animation", "deepsea", "science", "storytime", "anglerfish"])

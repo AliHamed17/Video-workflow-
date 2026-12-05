@@ -91,3 +91,28 @@ def test_the_engine_has_no_syntax_errors():
     if proc.returncode == 127:
         pytest.skip("node not installed")
     assert proc.returncode == 0, proc.stderr
+
+
+def test_the_fact_check_gate_rewrites_once_then_holds_for_a_human(config, tmp_path):
+    from video_workflow.models import Claim, FactCheck
+
+    config.cartoon.voice_fx = False
+    wrong = FactCheck(overall="fix", claims=[Claim(claim="lanternfish glow red", verdict="wrong", note="their light is blue")])
+    solid = FactCheck(overall="pass", claims=[Claim(claim="belly lights erase shadows", verdict="solid", note="")])
+    responses = default_responses()
+    responses[FactCheck] = [wrong, solid]
+    provider = FakeProvider(responses)
+    pipe = Pipeline(config=config, store=Store(tmp_path), generator=MockGenerator(width=360, height=640),
+                    router=LLMRouter(config.llm, providers={"fake": provider}))
+    pipe.cartoon_renderer = lambda: CartoonRenderer(config.cartoon, speak=fake_speak, record=fake_record)
+    item = pipe.make_cartoon()
+    writes = [p for s, p in provider.calls if s == "Episode"]
+    assert len(writes) == 2 and "lanternfish glow red [wrong]: their light is blue" in writes[1]
+    assert item.attention is None and item.stage == Stage.EDITED                   # fixed on the rewrite
+    responses[FactCheck] = [wrong, wrong]                                           # still wrong after the rewrite
+    held = pipe.make_cartoon()
+    assert held.attention and "their light is blue" in held.attention               # the autopilot won't publish it
+    config.cartoon.factcheck = False
+    before = len([s for s, _ in provider.calls if s == "FactCheck"])
+    pipe.make_cartoon()
+    assert len([s for s, _ in provider.calls if s == "FactCheck"]) == before        # gate off: no checker calls

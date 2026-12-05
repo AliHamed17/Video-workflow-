@@ -6,6 +6,7 @@ A daily character series made almost entirely on this machine: the LLM writes on
 | Step | What happens | Where |
 | --- | --- | --- |
 | Write | Hook, 8-14 lines (speaker, emotion, story beat, on-screen callout), real fact, comment question, caption | `agents/episode.py`, `prompts/episode.md` |
+| Fact-check | Every line and the end-card fact are checked (`cartoon.factcheck`); a failing draft is rewritten once with the checker's notes, and one that still fails is held for a human (`attention`) instead of published | `flows/cartoon.py` |
 | Voice | Each line in the character's voice (Kokoro, local), pitch/echo treatment, trimmed and timed | `video/cartoon.py` |
 | Lip-sync | Per-frame mouth envelopes for Glim, Dot and the villain | `video/cartoon.py` |
 | Scene | `scenes/cartoon` plans shots, eyelines, expressions and events (strain, danger, lights_off, glow, celebrate) from the episode; headless Chromium records it frame by frame | `scenes/` |
@@ -22,5 +23,5 @@ vw cartoon make                  # write + voice + render + score; lands at 'edi
 ```
 
 Daily: `cartoon.enabled: true` and `cartoon.per_day: 1` in the channel YAML; the autopilot makes the day's
-episode before its normal run. Needs ffmpeg (with rubberband for voice treatments; `voice_fx: false` otherwise),
+episode before its normal run. Episodes count in the growth analytics, experiments and the weekly compilation like any Short. Rendering uses one browser per CPU core minus one (`cartoon.shards: 0`). Needs ffmpeg (with rubberband for voice treatments; `voice_fx: false` otherwise),
 Node and Playwright's Chromium. Network: huggingface.co and its download CDN for the one-time model download.

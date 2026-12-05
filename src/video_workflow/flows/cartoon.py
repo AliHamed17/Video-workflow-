@@ -32,17 +32,37 @@ class CartoonFlow:
         return sum(1 for i in self.store.list() if i.kind == "cartoon" and i.created_at.date() == today and i.stage != Stage.FAILED)
 
     def write_episode(self, topic: str = "") -> Episode:
-        cc = self.config.cartoon
-        recent = [f"{i.idea.title} ({i.idea.angle})" for i in self.store.list() if i.kind == "cartoon"][-8:]
-        with self.tracer.span("cartoon.write", None) as span:
-            ep = self.episodes.write(cc.series, cc.cast, topic, "; ".join(recent), self.lessons())
-            span.detail = ep.title
+        ep, _ = self._written_episode(topic)
         return ep
+
+    def _written_episode(self, topic: str = "") -> tuple[Episode, str | None]:
+        """Write an episode; fact-check it and rewrite once if needed. Returns (episode, unresolved fact issues)."""
+        cc = self.config.cartoon
+        recent = "; ".join([f"{i.idea.title} ({i.idea.angle})" for i in self.store.list() if i.kind == "cartoon"][-8:])
+        with self.tracer.span("cartoon.write", None) as span:
+            ep = self.episodes.write(cc.series, cc.cast, topic, recent, self.lessons())
+            span.detail = ep.title
+        if not cc.factcheck:
+            return ep, None
+        for attempt in (1, 2):
+            with self.tracer.span("cartoon.factcheck", None) as span:
+                check = self.fact_checker.check_episode(ep)
+                bad = [c for c in check.claims if c.verdict != "solid"]
+                span.detail = f"{check.overall}: {len(bad)} claim(s) to fix" if bad else check.overall
+            if check.overall == "pass" and not any(c.verdict == "wrong" for c in bad):
+                return ep, None
+            notes = "\n".join(f"- {c.claim} [{c.verdict}]: {c.note}" for c in bad) or "- the checker asked for fixes"
+            if attempt == 2:
+                return ep, notes
+            with self.tracer.span("cartoon.rewrite", None) as span:
+                ep = self.episodes.write(cc.series, cc.cast, topic, recent, self.lessons(), fixes=notes)
+                span.detail = ep.title
+        return ep, None
 
     def make_cartoon(self, topic: str = "", episode: Episode | None = None) -> ContentItem:
         """Write (unless given), voice, render and score one episode; it lands at EDITED, ready to publish."""
         cc = self.config.cartoon
-        ep = episode or self.write_episode(topic)
+        ep, doubts = (episode, None) if episode else self._written_episode(topic)
         item = ContentItem(channel=self.config.channel.name, kind="cartoon", render_phase="final",
                            idea=Idea(title=ep.title, hook=ep.hook, angle=ep.fact, pillar="cartoon",
                                      why_it_will_perform=f"{cc.series}: a recurring character series",
@@ -62,6 +82,8 @@ class CartoonFlow:
             raise
         item.packaging = packaging_for(ep, cc.hashtags, self.config.publish.ai_disclosure)
         item.final_video, item.thumbnail, item.cover, item.cover_time_s = str(result.video), str(result.cover), str(result.cover), 1.2
+        if doubts:                     # the autopilot holds it for a human instead of publishing it
+            item.attention = f"fact-check still has doubts after a rewrite:\n{doubts}"[:1000]
         item.move(Stage.EDITED, f"{cc.series} episode, rendered locally ({result.duration:.0f}s)")
         self.store.save(item)
         self.notify(Notice(kind="info", title=f"New episode ready: {ep.title}", item_id=item.id, image=item.thumbnail,

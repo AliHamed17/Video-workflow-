@@ -105,7 +105,7 @@ def test_imports_youtube_revenue_stripe_and_csv(tmp_path):
         len([e for e in money.ledger(store) if e["source"] == "csv"]) == 2    # same rows → no duplicates
 
 
-def test_alerts_metrics_page_and_cloud(config, tmp_path):
+def test_alerts_metrics_page_and_cloud(config, tmp_path, monkeypatch):
     config.money = CFG
     config.autopilot.enabled = True
     pipe = Pipeline(config=config, store=Store(tmp_path / "data"), clock=lambda: NOW,
@@ -148,6 +148,8 @@ def test_alerts_metrics_page_and_cloud(config, tmp_path):
             assert sync.poll() == 1
             assert next(e for e in money.ledger(pipe.store) if e["id"] == late["id"])["status"] == "paid"
             assert web.get("/api/cloud/watchdog").status_code == 401                # needs the cron/worker secret
+            monkeypatch.setattr("video_workflow.cloud.app.watchdog",            # the ledger is dated Nov 2026:
+                                lambda p, s, now=None, http=None: watchdog(p, s, NOW, http))   # pin the route's clock
             dog = web.get("/api/cloud/watchdog", headers={"Authorization": "Bearer s"}).json()
             assert any("budget" in a["title"].lower() for a in dog["alerts"])
     finally:

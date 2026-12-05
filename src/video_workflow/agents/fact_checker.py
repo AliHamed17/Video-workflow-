@@ -17,6 +17,13 @@ class FactChecker(Agent):
                        "'uncertain':\n" + source[:4000])
         return self.ask(prompt, FactCheck)
 
+    def check_episode(self, episode) -> FactCheck:
+        """The same check for a cartoon episode: every line, the end-card fact and its detail."""
+        prompt = load_prompt("factcheck").substitute(
+            title=episode.title, angle=episode.fact, fact_check=episode.fact_detail,
+            script=episode.model_dump_json(include={"lines", "fact", "fact_detail"}, indent=1))
+        return self.ask(prompt, FactCheck)
+
 
 def summarize(check: FactCheck | None) -> str:
     if check is None:

@@ -25,7 +25,7 @@ class CompilationFlow:
         since = self.clock() - timedelta(days=days)
         used = set(self.store.kv_get("compiled_ids", []))
         found = [i for i in self.store.list(Stage.PUBLISHED)
-                 if i.kind == "short" and i.id not in used and i.final_video and Path(i.final_video).exists()
+                 if i.kind in ("short", "cartoon") and i.id not in used and i.final_video and Path(i.final_video).exists()
                  and (at := published_at(i)) is not None and at >= since]
         return sorted(found, key=lambda i: i.total_views, reverse=True)
 
