@@ -108,6 +108,11 @@ def watchdog(pipeline, store, now=None, http=None) -> dict:
         alerts.append(Alert("worker-silent", "critical",
                             f"No worker has synced for {hours:.0f}h" if hours else "No worker has ever synced",
                             "The daily run or the daemon is not reaching the cloud — check the scheduled task."))
+    store.list()
+    if getattr(store, "unreadable", None):
+        alerts.append(Alert("dashboard-outdated", "warning",
+                            f"{len(store.unreadable)} item(s) are hidden: the worker is newer than this dashboard",
+                            "Redeploy the dashboard (vw cloud deploy --skip-secrets) so it can show them."))
     sent = store.kv_get("watchdog_sent", {}) or {}
     fresh = [a for a in alerts if not sent.get(a.key)
              or now - datetime.fromisoformat(sent[a.key]) > timedelta(hours=20)]

@@ -130,6 +130,9 @@ def status_strip(st: dict) -> str:
     if sync:
         label = (f"Worker synced {sync['ago']}" if st.get("cloud") else f"Cloud sync {sync['ago']}")
         parts.append(chip(e(label), "ok" if sync["ago"].endswith(("s ago", "m ago")) else "warn"))
+    if st.get("unreadable"):
+        n = len(st["unreadable"])
+        parts.append(chip(f"{n} item{'s' if n != 1 else ''} from a newer worker: redeploy the dashboard", "bad"))
     parts.append('<span class="chip muted" id="live">live</span>')
     return f'<div class="strip">{"".join(parts)}</div>'
 

@@ -14,6 +14,8 @@ import json
 from datetime import UTC, datetime
 from typing import Any
 
+from pydantic import ValidationError
+
 from ..models import ContentItem, Stage
 from .db import DB
 
@@ -27,6 +29,7 @@ class CloudStore:
         self.db = db
         self.ensure_schema()
         self._media_index: set[tuple[str, str]] | None = None
+        self.unreadable: list[str] = []      # ids of items the last list() could not read (newer worker)
 
     def ensure_schema(self) -> None:
         d = self.db
@@ -76,14 +79,27 @@ class CloudStore:
             rows = self.db.all("SELECT data FROM vw_items WHERE stage = ? ORDER BY created_at", (stage.value,))
         else:
             rows = self.db.all("SELECT data FROM vw_items ORDER BY created_at")
-        return [ContentItem.model_validate_json(r[0]) for r in rows]
+        items: list[ContentItem] = []
+        self.unreadable = []
+        for (data, *_) in rows:
+            try:
+                items.append(ContentItem.model_validate_json(data))
+            except ValidationError:   # saved by a newer worker than this deployment: skip it, keep every page up
+                try:
+                    self.unreadable.append(str(json.loads(data).get("id", "?")))
+                except (ValueError, AttributeError):
+                    self.unreadable.append("?")
+        return items
 
     def get(self, item_id: str) -> ContentItem:
         rows = self.db.all("SELECT data FROM vw_items WHERE id = ? OR id LIKE ? ORDER BY id LIMIT 2",
                            (item_id, f"{item_id}%"))
         if len(rows) != 1:
             raise KeyError(f"No content item with id {item_id!r}")
-        return ContentItem.model_validate_json(rows[0][0])
+        try:
+            return ContentItem.model_validate_json(rows[0][0])
+        except ValidationError as exc:
+            raise KeyError(f"Item {item_id!r} was saved by a newer worker; redeploy the dashboard") from exc
 
     def events(self, after_id: int = 0, item_id: str | None = None, limit: int = 200,
                status: str | None = None, step_prefix: str | None = None,

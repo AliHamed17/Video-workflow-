@@ -78,6 +78,28 @@ def test_worker_sync_dashboard_and_commands(config, tmp_path, cloud):
                                                                             "cloud.reject", "cloud.ideas"}
 
 
+def test_items_from_a_newer_worker_never_break_the_dashboard(cloud):
+    """A worker can be newer than the deployed dashboard (e.g. a new kind of video): those items are
+    skipped with a visible 'redeploy' warning and a watchdog alert instead of a 500 on every page."""
+    from datetime import UTC, datetime
+
+    from video_workflow.models import ContentItem, Idea
+    ok = ContentItem(channel="c", idea=Idea(title="Glass frogs", hook="h", angle="a", pillar="p", why_it_will_perform="w",
+                                            fact_check_notes="n", predicted_score=0, timely_for_hours=0))
+    future = {**ok.model_dump(mode="json"), "id": "f0f0f0f0f0", "kind": "hologram"}
+    CloudClient(cloud, "s3cret").sync({"items": [ok.model_dump(mode="json"), future], "events": [], "kv": {},
+                                       "worker": "test", "at": datetime.now(UTC).isoformat()})
+    with httpx.Client(base_url=cloud, timeout=20, cookies={"vw_token": "pw"}) as web:
+        board = web.get("/")
+        assert board.status_code == 200 and "Glass frogs" in board.text
+        assert "1 item from a newer worker: redeploy the dashboard" in board.text
+        assert web.get("/item/f0f0f0f0f0").status_code in (404, 400)
+        for path in ("/activity", "/workflow", "/health"):
+            assert web.get(path).status_code == 200, path
+        dog = web.get("/api/cloud/watchdog", headers={"Authorization": "Bearer s3cret"}).json()
+        assert any("newer than this dashboard" in a["title"] for a in dog["alerts"])
+
+
 def test_worker_api_requires_the_secret(cloud):
     with pytest.raises(CloudError, match="401"):
         CloudClient(cloud, "wrong").commands()
