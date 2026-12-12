@@ -11,3 +11,8 @@ config
 __pycache__
 .env
 .env.*
+# Vercel's Python builder prefers pyproject.toml (the worker's dependencies, no psycopg/cryptography) over
+# requirements.txt (the cloud app's); leave it out so git deploys install the same as vw cloud deploy.
+pyproject.toml
+scenes
+src/video_workflow/**/__pycache__

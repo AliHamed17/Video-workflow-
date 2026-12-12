@@ -113,6 +113,11 @@ def test_deploy_bundle_and_rest_calls(tmp_path):
     assert {"api/index.py", "vercel.json", "requirements.txt", "cloud/public/robots.txt"} <= set(files)
     assert "src/video_workflow/cloud/app.py" in files and not any("__pycache__" in f for f in files)
     assert not any(f.startswith(("tests/", "data/", ".env")) for f in files)
+    # git deploys must install the cloud app's requirements, not the worker's pyproject dependencies
+    ignored = {ln.strip() for ln in Path(".vercelignore").read_text().splitlines()}
+    assert "pyproject.toml" in ignored and "pyproject.toml" not in files
+    reqs = files["requirements.txt"].decode()
+    assert all(pkg in reqs for pkg in ("pydantic", "httpx", "psycopg", "cryptography", "pyyaml"))
 
     calls = []
 
