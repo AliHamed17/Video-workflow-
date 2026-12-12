@@ -52,6 +52,14 @@ VERCEL_TOKEN=<token> vw cloud deploy --skip-secrets   # later: code only, secret
 until it's ready. The **Deploy cloud dashboard** GitHub Action does the same on demand (add a
 `VERCEL_TOKEN` repository secret).
 
+Deploying straight from GitHub also works (the Vercel dashboard, or an agent with the Vercel connector
+creating a deployment from a branch and commit). `.vercelignore` leaves out `pyproject.toml`, so Vercel
+installs `requirements.txt` (the cloud app's dependencies: psycopg, cryptography) as `vw cloud deploy` does.
+Deploy a preview first, check `/healthz` says `"db": "postgres"`, then deploy the same commit to production.
+
+If the dashboard is older than the worker (a new kind of video, a new field), it keeps working: items it
+can't read are hidden behind a red "redeploy the dashboard" chip, and the daily watchdog raises an alert.
+
 The database: in Vercel → Storage, create a Neon Postgres database and connect it to the
 project (the app reads `POSTGRES_URL` / `DATABASE_URL`). Without one, it falls back to a
 temporary SQLite file that is lost between invocations.
