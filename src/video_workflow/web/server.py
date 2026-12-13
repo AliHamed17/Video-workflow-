@@ -329,6 +329,67 @@ def public_kit(pipeline, path: str) -> bytes | None:
     return pages.render_public_kit(sponsors.media_kit(pipeline.store, pipeline.config)).encode()
 
 
+def public_shop(pipeline, path: str, base: str) -> tuple[int, bytes, str] | None:
+    """The local dashboard's /store, /p/<id> and /p/<id>/<file> (no login: these are the shop's public pages)."""
+    from ..shop import storefront
+
+    sc = pipeline.config.shop
+    brand = sc.brand or pipeline.config.channel.name
+    store = pipeline.store
+    if path == "/store":
+        return 200, storefront.store_page(store.list_products(), brand=brand,
+                                          tagline=sc.niche or pipeline.config.channel.audience).encode(), \
+            "text/html; charset=utf-8"
+    parts = path.strip("/").split("/")
+    if parts[0] != "p" or len(parts) not in (2, 3):
+        return None
+    try:
+        product = store.get_product(parts[1])
+    except KeyError:
+        return 404, b"Not found", "text/plain"
+    if len(parts) == 2:
+        if product.status not in storefront.PUBLIC_STATUS:
+            return 404, b"Not found", "text/plain"
+        return 200, storefront.product_page(product, brand=brand, whatsapp=sc.whatsapp.number,
+                                            order_text=sc.whatsapp.order_text, base=base).encode(), \
+            "text/html; charset=utf-8"
+    found = storefront.media_path(product, parts[2])
+    if not found:
+        return 404, b"Not found", "text/plain"
+    return 200, Path(found).read_bytes(), mimetypes.guess_type(found)[0] or "application/octet-stream"
+
+
+def whatsapp_local(pipeline, method: str, query: str, body: bytes, signature: str | None) -> tuple[int, bytes]:
+    """The WhatsApp webhook on the local dashboard (when it is reachable from the internet, e.g. a tunnel):
+    commands are applied here at once."""
+    from ..cloud.sync import apply_command
+    from ..shop import whatsapp
+
+    secrets = getattr(pipeline, "secrets", None)
+
+    def value(name):
+        v = getattr(secrets, name, None) if secrets is not None else None
+        return v.get_secret_value() if hasattr(v, "get_secret_value") else (v or "")
+
+    if method == "GET":
+        params = {k: v[0] for k, v in parse_qs(query).items()}
+        challenge = whatsapp.verify_challenge(params, value("whatsapp_verify_token"))
+        return (200, challenge.encode()) if challenge else (403, b"Forbidden")
+    if not whatsapp.valid_signature(body, signature, value("whatsapp_app_secret")):
+        return 401, b"Bad signature"
+    try:
+        events = whatsapp.parse_events(json.loads(body or b"{}"))
+    except ValueError:
+        return 400, b"Bad JSON"
+    for n, (action, ref, args) in enumerate(whatsapp.commands_for(events, value("whatsapp_owner"))):
+        if action == "shop" and args.get("op") != "message":
+            args = {**args, "via": "whatsapp"}
+        cmd = {"id": n, "action": action, "item_id": ref, "args": args, "source": "whatsapp",
+               "at": datetime.now(UTC).isoformat()}
+        _background(f"whatsapp-{action}", lambda cmd=cmd: apply_command(pipeline, cmd))
+    return 200, b'{"ok": true}'
+
+
 def make_handler(pipeline, token: str | None = None):
     store = pipeline.store
 
@@ -378,6 +439,14 @@ def make_handler(pipeline, token: str | None = None):
 
         # ---- GET ----------------------------------------------------------------------
         def do_GET(self):  # noqa: N802
+            spath = urlparse(self.path).path
+            if not getattr(pipeline, "is_cloud", False) and (spath == "/store" or spath.startswith("/p/")):
+                shown = public_shop(pipeline, spath, self._base_url())   # the shop's public pages: no login
+                if shown:
+                    return self._send(shown[0], shown[1], shown[2])
+            if spath == "/api/whatsapp" and not getattr(pipeline, "is_cloud", False):
+                status, body = whatsapp_local(pipeline, "GET", urlparse(self.path).query, b"", None)
+                return self._send(status, body, "text/plain")
             if urlparse(self.path).path.startswith("/kit/"):        # the shared media kit: no login, link only
                 body = public_kit(pipeline, urlparse(self.path).path)
                 return self._send(200, body, headers={"X-Robots-Tag": "noindex"}) if body else \
@@ -429,6 +498,11 @@ def make_handler(pipeline, token: str | None = None):
                     return self._send(200, pages.render_community(pipeline, data.status(pipeline), flash).encode())
                 if path == "/calendar":
                     return self._send(200, pages.render_calendar(pipeline, data.status(pipeline), flash).encode())
+                if path == "/shop":
+                    from .shop_page import render_shop
+                    base = self._base_url() if getattr(pipeline, "is_cloud", False) else \
+                        (pipeline.shop_base() if hasattr(pipeline, "shop_base") else "")
+                    return self._send(200, render_shop(pipeline, data.status(pipeline), flash, base).encode())
                 m = re.fullmatch(r"/item/([0-9a-f]+)/kit", path)
                 if m and not getattr(pipeline, "is_cloud", False):
                     from .. import kit
@@ -474,10 +548,11 @@ def make_handler(pipeline, token: str | None = None):
                     if found:
                         return self._bytes(found[1], found[0])
                 elif m:
-                    base = store.item_dir(m.group(1)).resolve()
-                    target = (base / m.group(2)).resolve()
-                    if target.is_relative_to(base) and target.is_file():
-                        return self._file(target)
+                    for base in (store.item_dir(m.group(1)).resolve(),
+                                 (store.data_dir / "products" / m.group(1)).resolve()):
+                        target = (base / m.group(2)).resolve()
+                        if target.is_relative_to(base) and target.is_file():
+                            return self._file(target)
             except KeyError:
                 pass
             self._send(404, b"Not found", "text/plain")
@@ -507,6 +582,11 @@ def make_handler(pipeline, token: str | None = None):
             return {k: v[0] for k, v in parse_qs(raw).items()}
 
         def do_POST(self):  # noqa: N802
+            if urlparse(self.path).path == "/api/whatsapp" and not getattr(pipeline, "is_cloud", False):
+                length = int(self.headers.get("Content-Length", 0) or 0)
+                raw = self.rfile.read(min(length, 2_000_000)) if length else b""
+                status, body = whatsapp_local(pipeline, "POST", "", raw, self.headers.get("X-Hub-Signature-256"))
+                return self._send(status, body, "application/json" if status == 200 else "text/plain")
             if not self._authed():
                 return self._send(401, b"Unauthorized", "text/plain")
             origin = self.headers.get("Origin")
@@ -701,6 +781,28 @@ def make_handler(pipeline, token: str | None = None):
                            "follow_up": "Writing a follow-up of the hit…",
                            "request": "Pitching what the viewers asked for…"}[op]
                 return self._redirect(f"/growth?flash={quote(msg)}")
+            if path in ("/shop/ideas", "/shop/make", "/shop/approve", "/shop/reject", "/shop/retry"):
+                op = path.rsplit("/", 1)[1]
+                pid = form.get("id", "")
+                pid = pid if re.fullmatch(r"[0-9a-f]{4,32}", pid) else None
+                if op in ("approve", "reject", "retry") and not pid:
+                    return self._redirect(f"/shop?flash={quote('Unknown product.')}")
+                args = {"via": "the dashboard"}
+                if op == "make" and form.get("kind") in ("tee", "print"):
+                    args["kind"] = form["kind"]
+                if cloud:
+                    store.enqueue("shop", pid, {"op": op, **args}, source="cloud dashboard")
+                    msg = "Sent to your worker — it shows here after its next sync."
+                elif store.kv_get("shop_running"):
+                    msg = "The shop is busy with another job; try again in a minute."
+                else:
+                    from .shop_page import run_shop
+                    _background("shop", lambda: run_shop(pipeline, op, pid, args))
+                    msg = {"ideas": "Reading trends and the calendar for new product ideas…",
+                           "make": "Designing the product… (a 3D print takes about 4 minutes)",
+                           "approve": "Publishing: Printify, the catalog and the promo…", "reject": "Taking it down…",
+                           "retry": "Designing it again…"}[op]
+                return self._redirect(f"/shop?flash={quote(msg)}")
             if path == "/plan":
                 if cloud:
                     store.enqueue("plan", None, {"days": 7}, source="cloud dashboard")

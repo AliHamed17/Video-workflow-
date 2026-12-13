@@ -12,6 +12,7 @@ using one object: `pipeline.viral_remix()`, `pipeline.autopilot_day()`, `pipelin
 * sound.py     — narration, music, extra-language versions
 * cast.py      — the recurring cast: designed once, drawn from their sheets in every video
 * cartoon.py   — the animated series: an episode written, voiced and rendered locally (no video credits)
+* shop.py      — the merch shop: trend → product ideas → designs → listings → your approval → promos
 * reporting.py — post stats, performance feedback, the daily digest
 * common.py    — stage constants and shared helpers
 """
@@ -25,10 +26,11 @@ from .compilation import CompilationFlow
 from .experiments import ExperimentFlow
 from .growth import GrowthFlow
 from .reporting import ReportingFlow
+from .shop import ShopFlow
 from .sound import SoundFlow
 from .sponsors import SponsorFlow
 from .trends import TrendFlow
 from .viral import ViralFlow
 
-__all__ = ["AUDIO_EXT", "BUDGET_HOLDS", "ORDER", "STOP_STAGES", "AutopilotFlow", "CartoonFlow", "CastFlow", "CommunityFlow", "CompilationFlow", "ExperimentFlow", "GrowthFlow", "ReportingFlow", "SoundFlow", "SponsorFlow",
+__all__ = ["AUDIO_EXT", "BUDGET_HOLDS", "ORDER", "STOP_STAGES", "AutopilotFlow", "CartoonFlow", "CastFlow", "CommunityFlow", "CompilationFlow", "ExperimentFlow", "GrowthFlow", "ReportingFlow", "ShopFlow", "SoundFlow", "SponsorFlow",
            "TrendFlow", "ViralFlow"]

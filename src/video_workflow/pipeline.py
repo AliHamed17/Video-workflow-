@@ -42,6 +42,8 @@ from .agents import (
     FactChecker,
     GrowthAnalyst,
     HookLab,
+    IPChecker,
+    MerchStrategist,
     Packager,
     PitchWriter,
     Scriptwriter,
@@ -64,6 +66,7 @@ from .flows import (
     ExperimentFlow,
     GrowthFlow,
     ReportingFlow,
+    ShopFlow,
     SoundFlow,
     SponsorFlow,
     TrendFlow,
@@ -87,7 +90,7 @@ __all__ = ["ORDER", "STOP_STAGES", "Pipeline"]
 
 @dataclass
 class Pipeline(TrendFlow, ViralFlow, AutopilotFlow, GrowthFlow, CommunityFlow, CompilationFlow, SoundFlow,
-               ExperimentFlow, SponsorFlow, CastFlow, CartoonFlow, ReportingFlow):
+               ExperimentFlow, SponsorFlow, CastFlow, CartoonFlow, ShopFlow, ReportingFlow):
     config: AppConfig
     store: Store
     router: LLMRouter
@@ -101,6 +104,7 @@ class Pipeline(TrendFlow, ViralFlow, AutopilotFlow, GrowthFlow, CommunityFlow, C
     tracer: Tracer | None = None
     secrets: Any = None                      # Secrets, for sources that need keys (viral scout)
     fallback_generator: Any = None           # free footage when the autopilot can't afford a render
+    cloud: Any = None                        # CloudSync, when this worker mirrors to the cloud dashboard
 
     def __post_init__(self) -> None:
         self.scout = TrendScout(self.config, self.router)
@@ -121,6 +125,8 @@ class Pipeline(TrendFlow, ViralFlow, AutopilotFlow, GrowthFlow, CommunityFlow, C
         self.pitch_writer = PitchWriter(self.config, self.router)
         self.casting = CastingDirector(self.config, self.router)
         self.episodes = EpisodeWriter(self.config, self.router)
+        self.merch = MerchStrategist(self.config, self.router)
+        self.ip_checker = IPChecker(self.config, self.router)
         self.notifier = self.notifier or Dispatcher([LogNotifier()])
         self.tracer = self.tracer or Tracer(self.store)
         self.router.listeners.append(self._on_llm_call)
@@ -767,7 +773,7 @@ class Pipeline(TrendFlow, ViralFlow, AutopilotFlow, GrowthFlow, CommunityFlow, C
             local = item.scheduled_for.astimezone(self.tz)
             self.tracer.event("schedule.slot", "ok", item.id, f"{local:%a %d %b %H:%M}" + (f" · {note}" if note else ""))
             self.notify(Notice(kind="scheduled", title=f"Scheduled: {item.idea.title}",
-                               lines=[f"Goes out on {', '.join(self.config.publish.platforms)} at "
+                               lines=[f"Goes out on {', '.join(item.platforms or self.config.publish.platforms)} at "
                                       f"{local:%a %d %b %H:%M} ({self.config.publish.schedule.timezone})."],
                                item_id=item.id, image=item.thumbnail))
 

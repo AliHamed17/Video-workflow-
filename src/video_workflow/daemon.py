@@ -116,6 +116,16 @@ class Daemon:
                     if not ok:
                         log.warning("growth request failed: %s", detail)
                     continue
+                if req.get("shop") is not None:  # /shop make|ideas from Telegram (minutes of work: not in the bot)
+                    from .web.shop_page import run_shop
+
+                    shop_req = dict(req["shop"])
+                    ok, detail = run_shop(self.pipeline, shop_req.pop("op", "status"), shop_req.pop("id", None),
+                                          shop_req)
+                    report["requested"] += 1 if ok else 0
+                    if not ok:
+                        log.warning("shop request failed: %s", detail)
+                    continue
                 if req.get("viral") is not None:  # "make our version of this viral video"
                     try:
                         report["requested"] += len(self.pipeline.viral_remix(
@@ -180,11 +190,26 @@ class Daemon:
         today = self._local_now().date()
         items = self.store.list()
         tz = ZoneInfo(self.config.publish.schedule.timezone)
-        made_today = sum(1 for i in items if i.created_at.astimezone(tz).date() == today)
-        unfinished = sum(1 for i in items if i.stage not in STOP_STAGES)
+        made_today = sum(1 for i in items if i.created_at.astimezone(tz).date() == today and i.kind != "promo")
+        unfinished = sum(1 for i in items if i.stage not in STOP_STAGES and i.kind != "promo")
         need = min(rt.ideas_per_day - made_today, rt.max_backlog - unfinished)
         if need > 0 and not ap.enabled:  # the autopilot sets its own daily target
             report["pitched"] = len(self.pipeline.ideate(need))
+
+        # The shop: today's products (shop.per_day) are designed and sent to you for approval. A failed try
+        # waits two hours, so a broken connection doesn't spend LLM calls every cycle.
+        sc = self.config.shop
+        last_try = self.store.kv_get("shop_last_try")
+        if (sc.enabled and sc.per_day > 0 and not self.pipeline.autopilot_paused
+                and (not last_try or self.clock() - datetime.fromisoformat(last_try) >= timedelta(hours=2))
+                and self.pipeline.products_today() < sc.per_day):
+            self.store.kv_set("shop_last_try", self.clock().isoformat())
+            try:
+                shop = self.pipeline.shop_day()
+                report["shop"] = shop["made"] or shop["errors"][:1]
+            except Exception as exc:
+                log.warning("shop step failed: %s", exc)
+                report["shop"] = "failed"
 
         # 3. Move everything forward (publishes whatever is due).
         if self.pipeline.compilation_due():          # the weekly long-form video (compilation.enabled)

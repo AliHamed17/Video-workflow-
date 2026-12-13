@@ -7,6 +7,7 @@ apply the commands you issued in the cloud dashboard → acknowledge them.
 
 from __future__ import annotations
 
+import contextlib
 import gzip
 import hashlib
 import json
@@ -26,14 +27,16 @@ SYNC_KV = ("daemon_heartbeat", "higgsfield_balance", "health_last", "selftest_la
            "viral_last", "viral_running", "autopilot_paused", "readiness", "trend_radar", "trends_running",
            "money_snapshot", "autopilot_last_run", "growth", "growth_running",
            "community_running", "maintenance_last", "experiments", "config_overrides", "audience", "sponsors",
-           "sponsor_running", "cast", "cast_running")
+           "sponsor_running", "cast", "cast_running", "shop", "shop_running")
 # What a fresh worker needs to pick up where the last one stopped (`vw cloud restore`).
 RESTORE_KV = ("content_plan", "viral_last", "viral_used", "last_viral", "last_plan", "last_digest", "last_stats",
               "autopilot_paused", "higgsfield_balance", "alerts_sent", "token_vault", "trend_radar",
               "ledger", "stripe_last", "autopilot_last_run", "growth", "followed_up", "audience_used",
-              "last_follow_up", "experiments", "config_overrides", "audience", "sponsors", "cast")
+              "last_follow_up", "experiments", "config_overrides", "audience", "sponsors", "cast",
+              "shop", "shop_leads", "shop_ideas")
 MEDIA_ITEMS = 40              # media is kept for the most recent items
 MAX_UPLOAD = 4_300_000        # stay under Vercel's 4.5 MB request limit
+MEDIA_PRODUCTS = 40           # shop products whose pictures, promo and print pack are kept in the cloud
 
 
 class CloudError(RuntimeError):
@@ -98,6 +101,13 @@ class CloudClient:
                         headers=self._headers(**{"Content-Type": "application/octet-stream"}))
         self._check(resp, f"media {item_id}/{name}")
 
+    def get_media(self, item_id: str, name: str) -> bytes | None:
+        """A file another worker uploaded (a shop product made on another machine), or None."""
+        resp = net.send(self.http, "GET", f"{self.url}/api/cloud/media/{item_id}/{name}", headers=self._headers())
+        if resp.status_code == 404:
+            return None
+        return self._check(resp, f"media {item_id}/{name}").content
+
 
 def build_snapshot(store, config, after_event_id: int = 0, item_limit: int = 150) -> dict:
     items = sorted(store.list(), key=lambda i: i.updated_at, reverse=True)
@@ -152,6 +162,25 @@ def media_files(item: ContentItem) -> list[tuple[str, Path, str]]:
             seen.add(entry[0])
             unique.append(entry)
     return unique
+
+
+PRODUCT_PRIVATE = ("pack", "settings")    # the print pack and print settings: the dashboard only, never public
+
+
+def product_media(product) -> list[tuple[str, Path, str]]:
+    """(name, local path, content type) of a shop product's files the cloud keeps: the public pictures and
+    promo (served on /store and /p/<id>) and the print pack (the dashboard only). Videos go up as they are."""
+    import mimetypes
+
+    from ..shop.storefront import public_files
+    out, seen = [], set()
+    roles = {**public_files(product), **{r: product.files[r] for r in PRODUCT_PRIVATE if product.files.get(r)}}
+    for path in roles.values():
+        p = Path(path)
+        if p.is_file() and p.name not in seen:
+            seen.add(p.name)
+            out.append((p.name, p, mimetypes.guess_type(p.name)[0] or "application/octet-stream"))
+    return out
 
 
 def web_preview(src: Path, dest: Path) -> Path:
@@ -248,6 +277,15 @@ def apply_command(pipeline, cmd: dict) -> tuple[bool, str] | None:
             if args.get("op") == "follow_up" and args.get("id") not in {i.id for i in store.list()}:
                 return _not_here(cmd, f"video {args.get('id')}")
             return run_growth(pipeline, args)
+        if action == "shop":
+            args = dict(cmd.get("args") or {})
+            pid = cmd.get("item_id")
+            if pid and args.get("op") != "message":
+                try:
+                    store.get_product(pid)
+                except KeyError:
+                    return _not_here(cmd, f"product {pid}")
+            return pipeline.shop_command(args.pop("op", "status"), pid, args)
         if action == "autopilot":
             paused = bool((cmd.get("args") or {}).get("paused"))
             pipeline.set_autopilot_paused(paused, by="cloud dashboard")
@@ -417,10 +455,18 @@ class CloudSync:
                             refetched += 1
                         except Exception as exc:
                             log.warning("could not re-fetch %s shot %d: %s", item.id, clip.shot_index, exc)
+                if item.kind == "promo" and item.product_id:
+                    self._restore_promo(item)
                 for attr in ("final_video", "thumbnail", "cover"):
                     value = getattr(item, attr)
                     if value and not Path(value).exists():
                         setattr(item, attr, None)
+                if item.kind == "promo" and item.stage == Stage.EDITED and not item.final_video:
+                    item.attention = "Restored on a new machine without its promo video: retry the product."
+                    flagged += 1
+                    self.store.save(item)
+                    restored += 1
+                    continue
                 missing = [c for c in item.clips if c.path and not Path(c.path).exists()]
                 if item.stage in (Stage.RENDERED, Stage.EDITED) and (missing or not item.final_video):
                     if not missing:
@@ -431,6 +477,7 @@ class CloudSync:
                         flagged += 1
                 self.store.save(item)
                 restored += 1
+            products = self._restore_products((data.get("kv") or {}).get("shop") or {})
             kv = dict(data.get("kv") or {})
             connections = kv.pop("connections_vault", None)
             if connections and connections != self.store.kv_get("connections_vault"):
@@ -448,14 +495,80 @@ class CloudSync:
             self.store.kv_set("cloud_last_event", int(data.get("last_event_id") or 0))
             self.store.kv_set("cloud_pushed_ids", sorted(set(self.store.kv_get("cloud_pushed_ids", []))
                                                          | {i["id"] for i in data.get("items", [])}))
-            report = {"items": restored, "clips_refetched": refetched, "flagged": flagged,
+            report = {"items": restored, "products": products, "clips_refetched": refetched, "flagged": flagged,
                       "events": len(data.get("events", [])), "state": sorted(kv), "tokens": tokens,
                       "connections": sorted((connections or {}).get("fields", []))}
             span.detail = f"{restored} items, {refetched} clips re-fetched, {flagged} flagged"
         return report
 
+    def _restore_products(self, snap: dict) -> int:
+        """Shop products this machine doesn't have, from the dashboard's copy (their files stay in the cloud
+        until a step needs them)."""
+        from ..models import Product
+
+        restored = 0
+        for raw in snap.get("products") or []:
+            try:
+                self.store.get_product(raw["id"])
+                continue
+            except KeyError:
+                pass
+            except Exception:
+                continue
+            try:
+                self.store.save_product(Product.model_validate(raw))
+                restored += 1
+            except Exception as exc:     # a product saved by a newer worker: leave it
+                log.warning("could not restore product %s: %s", raw.get("id"), exc)
+        return restored
+
+    def _restore_promo(self, item) -> None:
+        """A promo's video lives with its product in the cloud: bring it back to this machine."""
+        if item.final_video and Path(item.final_video).exists():
+            return
+        name = Path(item.final_video).name if item.final_video else "promo.mp4"
+        try:
+            data = self.client.get_media(item.product_id, name)
+        except Exception as exc:
+            log.warning("could not fetch the promo of %s: %s", item.product_id, exc)
+            return
+        if data:
+            target = self.store.product_dir(item.product_id) / name
+            target.write_bytes(data)
+            item.final_video = str(target)
+            cover = Path(item.cover).name if item.cover else "cover.jpg"
+            with contextlib.suppress(Exception):
+                pic = self.client.get_media(item.product_id, cover)
+                if pic:
+                    (self.store.product_dir(item.product_id) / cover).write_bytes(pic)
+                    item.cover = item.thumbnail = str(self.store.product_dir(item.product_id) / cover)
+
+    def upload_product_media(self, product, remote: dict[str, str] | None = None) -> int:
+        uploaded = 0
+        for name, path, ctype in product_media(product):
+            sha = _sha(path)
+            if remote is not None and remote.get(f"{product.id}/{name}") == sha:
+                continue
+            data = path.read_bytes()
+            if len(data) > MAX_UPLOAD:
+                log.warning("skipping %s/%s: %d bytes is too large for the cloud", product.id, name, len(data))
+                continue
+            self.client.put_media(product.id, name, ctype, sha, data)
+            uploaded += 1
+        return uploaded
+
     def _upload_media(self, remote: dict[str, str]) -> int:
         uploaded = 0
+        try:
+            products = sorted(self.store.list_products(), key=lambda p: p.updated_at, reverse=True)
+        except Exception:
+            products = []
+        for product in products[:MEDIA_PRODUCTS]:
+            if product.status in ("ready", "live"):
+                try:
+                    uploaded += self.upload_product_media(product, remote)
+                except CloudError as exc:
+                    log.warning("product media upload failed for %s: %s", product.id, exc)
         recent = sorted(self.store.list(), key=lambda i: i.updated_at, reverse=True)[:MEDIA_ITEMS]
         for item in recent:
             for name, path, ctype in media_files(item):

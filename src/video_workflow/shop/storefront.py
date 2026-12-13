@@ -11,7 +11,7 @@ from __future__ import annotations
 import re
 from html import escape
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
 from ..models import Product
 from .whatsapp import order_link
@@ -143,8 +143,9 @@ def _page(title: str, body: str, *, description: str = "", image: str = "", url:
             f"<body><div class=wrap>{body}</div></body></html>")
 
 
-def store_page(products: list[Product], *, brand: str, tagline: str = "") -> str:
-    live = [p for p in products if p.status in PUBLIC_STATUS]
+def store_page(products: list[Product], *, brand: str, tagline: str = "", preview: bool = False) -> str:
+    """Every live product; ``preview`` (vw shop preview) also shows the ones waiting for approval."""
+    live = [p for p in products if p.status in (PREVIEW_STATUS if preview else PUBLIC_STATUS)]
     live.sort(key=lambda p: p.updated_at, reverse=True)
     cards = []
     for p in live:
@@ -191,3 +192,19 @@ def product_page(product: Product, *, brand: str, whatsapp: str, order_text: str
     image = image_url(base, product.id, pics[0]) if base and pics else ""
     return _page(f"{product.title} · {brand}", body, description=product.description or product.title,
                  image=image, url=page_url(base, product.id) if base else "")
+
+
+LOCAL_RE = re.compile(r'(src|poster|href)="/p/([0-9a-f]{6,32})(?:/([^"/]+))?"')
+
+
+def localize(html: str, folder_of, store_file: Path | None = None) -> str:
+    """For ``vw shop preview``: point /p/<id>/<file> at the local files and /p/<id> at the saved preview page."""
+    def swap(m: re.Match) -> str:
+        folder = Path(folder_of(m.group(2)))
+        target = folder / unquote(m.group(3)) if m.group(3) else folder / "page.html"
+        return f'{m.group(1)}="{target.resolve().as_uri()}"'
+
+    html = LOCAL_RE.sub(swap, html)
+    if store_file is not None:
+        html = html.replace('href="/store"', f'href="{store_file.resolve().as_uri()}"')
+    return html

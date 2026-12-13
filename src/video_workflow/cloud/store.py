@@ -21,7 +21,7 @@ from .db import DB
 
 COMMAND_ACTIONS = {"approve", "final", "reject", "retry", "rerender", "rewrite", "publish", "ideas", "plan", "viral",
                    "autopilot", "trends", "money", "growth", "community",
-                   "sponsor", "cast"}
+                   "sponsor", "cast", "shop"}
 
 
 class CloudStore:
@@ -190,7 +190,27 @@ class CloudStore:
         return (item_id, name) in self._media_index
 
     def item_ids(self) -> set[str]:
-        return {r[0] for r in self.db.all("SELECT id FROM vw_items")}
+        """Ids whose media is kept: content items and the shop's products."""
+        products = {str(p.get("id")) for p in (self.kv_get("shop") or {}).get("products") or []}
+        return {r[0] for r in self.db.all("SELECT id FROM vw_items")} | products
+
+    # ---- the shop (the worker's snapshot in kv "shop") ------------------------------------------
+    def products(self) -> list:
+        from ..models import Product
+
+        out = []
+        for raw in (self.kv_get("shop") or {}).get("products") or []:
+            try:
+                out.append(Product.model_validate(raw))
+            except ValidationError:       # saved by a newer worker
+                continue
+        return out
+
+    def product(self, product_id: str):
+        found = [p for p in self.products() if p.id == product_id or p.id.startswith(product_id)]
+        if len(found) != 1:
+            raise KeyError(f"No product with id {product_id!r}")
+        return found[0]
 
     def prune_media(self, keep_items: set[str]) -> int:
         removed = 0

@@ -83,6 +83,32 @@ SERVICES: tuple[Service, ...] = (
             how=("pexels.com/api → sign in → Your API key (free, no card)",)),
     Service("stripe", "Stripe", "import sponsor payments into the books (use a read-only restricted key)",
             (Field("stripe_api_key", "Restricted key"),)),
+    Service("printify", "Printify (t-shirts)", "the shop: list each approved t-shirt; Printify prints and ships orders", (
+        Field("printify_api_token", "API token"), Field("printify_shop_id", "Shop ID", secret=False)),
+        how=("printify.com → sign up (free) → Add a store → Manual / API (or connect your Etsy or Shopify)",
+             "My account → Connections → Generate a personal access token (shops, catalog, products, uploads, "
+             "orders)",
+             "Paste the token; the shop ID is the number in the store's address (or run: vw shop printify)",
+             "The worker needs api.printify.com in its network allow list")),
+    Service("whatsapp", "WhatsApp Business", "the shop: approve products from WhatsApp, answer customers, take orders", (
+        Field("whatsapp_token", "Access token"), Field("whatsapp_phone_number_id", "Phone number ID", secret=False),
+        Field("whatsapp_owner", "Your own WhatsApp number", secret=False),
+        Field("whatsapp_verify_token", "Webhook verify token"), Field("whatsapp_app_secret", "App secret")),
+        how=("developers.facebook.com → your app → add WhatsApp → API setup: add your business number, copy the "
+             "phone number ID",
+             "Business settings → System users → add one → Generate token: whatsapp_business_messaging "
+             "(+ catalog_management)",
+             "WhatsApp → Configuration → Webhook: callback URL {base}/api/whatsapp, verify token = any phrase you "
+             "also paste here; subscribe to messages",
+             "App settings → Basic → App secret (proves messages really come from Meta)",
+             "Your own number in international digits (e.g. 9725…): approvals and order alerts go there")),
+    Service("meta_catalog", "Meta catalog (WhatsApp + Instagram shop)", "the shop: approved products appear in your "
+            "WhatsApp catalog and can be tagged on Instagram", (
+                Field("meta_catalog_id", "Catalog ID", secret=False), Field("meta_catalog_token", "Catalog token")),
+            how=("business.facebook.com → Commerce Manager → Add catalog → E-commerce → copy the catalog ID",
+                 "WhatsApp Manager → Catalog → connect it; Instagram → Shopping → use the same catalog",
+                 "A system-user token with catalog_management (leave it empty to use the WhatsApp token)",
+                 "Product pictures must be public: set VW_CLOUD_URL so the dashboard serves them")),
 )
 FIELDS: dict[str, Field] = {f.name: f for s in SERVICES for f in s.fields}
 

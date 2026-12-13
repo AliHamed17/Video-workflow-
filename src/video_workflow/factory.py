@@ -65,6 +65,8 @@ def build_publishers(config: AppConfig, secrets: Secrets, data_dir: Path) -> dic
     pubs: dict[str, Publisher] = {}
     pc = config.publish
     wanted = set(pc.platforms)
+    if config.shop.enabled and config.shop.promo.enabled:   # product promos post where the shop says
+        wanted |= set(config.shop.promo.platforms)
     if "youtube" in wanted and secrets.youtube_client_id and secrets.youtube_refresh_token:
         pubs["youtube"] = YouTubePublisher(
             secrets.youtube_client_id, _s(secrets.youtube_client_secret) or "",
@@ -104,7 +106,7 @@ def build_pipeline(config: AppConfig, secrets: Secrets | None = None, data_dir: 
         generator=build_generator(config, secrets, generator, store),
         editor=editor,
         publishers=build_publishers(config, secrets, store.data_dir) if with_publishers else {},
-        notifier=build_dispatcher(config.notify, secrets, http),
+        notifier=build_dispatcher(config.notify, secrets, http, config.shop.whatsapp),
         voice=build_voice(config.video.voice, secrets, http),
         http=http,
         secrets=secrets,
@@ -141,7 +143,7 @@ def refresh_connections(pipeline) -> list[str]:
     if pipeline.publishers is not None:
         pipeline.publishers.clear()
         pipeline.publishers.update(build_publishers(config, new, store.data_dir))
-    pipeline.notifier = build_dispatcher(config.notify, new, http)
+    pipeline.notifier = build_dispatcher(config.notify, new, http, config.shop.whatsapp)
     pipeline.voice = build_voice(config.video.voice, new, http)
     pipeline.router.reset_secrets(new)
     pipeline.fallback_generator = build_fallback(config, new)
@@ -162,4 +164,6 @@ def build_cloud(pipeline, secrets: Secrets | None = None):
     secrets = secrets or Secrets()
     if not secrets.vw_cloud_url:
         return None
-    return CloudSync(pipeline, CloudClient(secrets.vw_cloud_url, _s(secrets.vw_cloud_secret) or PROXY_SECRET))
+    sync = CloudSync(pipeline, CloudClient(secrets.vw_cloud_url, _s(secrets.vw_cloud_secret) or PROXY_SECRET))
+    pipeline.cloud = sync          # the shop fetches / pushes product files through it
+    return sync

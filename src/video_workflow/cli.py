@@ -1034,5 +1034,203 @@ def cartoon_make(topic: Annotated[str, typer.Option(help="What the episode is ab
     console.print(f"[green]Episode ready[/] {item.id}: {item.idea.title}\n{item.final_video}")
 
 
+shop_app = typer.Typer(help="The merch shop: trend → product ideas → t-shirts (Printify) and 3D prints (Blender) → "
+                       "your approval → WhatsApp / Instagram catalog + promo videos")
+app.add_typer(shop_app, name="shop")
+
+
+def _product_table(products) -> None:
+    table = Table("id", "kind", "status", "price", "checks", "title", "listed")
+    for p in products:
+        ok = len(p.checks) - len(p.failed_checks)
+        listed = ", ".join(f"{x.channel}:{x.status}" for x in p.listings) or "-"
+        table.add_row(p.id, p.kind, p.status, f"{p.price:.2f}", f"{ok}/{len(p.checks)}", p.title[:50], listed)
+    console.print(table)
+
+
+def _shop_pipeline(config: Path | None, data: Path, *, need_enabled: bool = False):
+    pipe = _setup(config, data, publishers=False)
+    if need_enabled and not pipe.config.shop.enabled:
+        console.print("[yellow]shop.enabled is false in the channel config: running this once anyway.[/]")
+    return pipe
+
+
+@shop_app.command("status")
+def shop_status(config: ConfigOpt = None, data: DataOpt = Path("data")) -> None:
+    """What's waiting for you, what's live, leads this week."""
+    pipe = _shop_pipeline(config, data)
+    console.print(pipe.shop_status_text(help_=True), markup=False)
+    _product_table(sorted(pipe.store.list_products(), key=lambda p: p.updated_at, reverse=True)[:15])
+
+
+@shop_app.command("ideas")
+def shop_ideas(tees: Annotated[int | None, typer.Option(help="How many t-shirt ideas")] = None,
+               prints: Annotated[int | None, typer.Option(help="How many 3D-print ideas")] = None,
+               config: ConfigOpt = None, data: DataOpt = Path("data")) -> None:
+    """Ask the strategist for product ideas (trends + the holiday calendar), screened for IP risks."""
+    pipe = _shop_pipeline(config, data, need_enabled=True)
+    ideas = pipe.shop_ideas(tees, prints)
+    table = Table("kind", "score", "IP", "title", "words", "moment")
+    for d in ideas:
+        idea = d["idea"]
+        words = idea.get("slogan") or idea.get("text") or ""
+        table.add_row(d["kind"], f"{d['score']:.1f}", d["ip"]["verdict"], idea["title"][:44], words[:30],
+                      idea.get("occasion", "")[:24])
+    console.print(table)
+    for d in ideas:
+        if d["ip"]["verdict"] != "ok":
+            console.print(f"  ✗ {d['idea']['title'][:50]}: {'; '.join(d['ip']['risks'])[:160]}", markup=False)
+
+
+@shop_app.command("make")
+def shop_make(kind: Annotated[str | None, typer.Option(help="tee | print (default: the next in line)")] = None,
+              no_render: Annotated[bool, typer.Option("--no-render", help="3D: skip the Cycles stills/turntable "
+                                                                          "(quick check of the model)")] = False,
+              config: ConfigOpt = None, data: DataOpt = Path("data")) -> None:
+    """Design one product from the best waiting idea; it waits for your approval (Printify draft for tees)."""
+    if kind not in (None, "tee", "print"):
+        raise typer.BadParameter("kind is tee or print")
+    pipe = _shop_pipeline(config, data, need_enabled=True)
+    product = pipe.make_product(kind, render=not no_render)
+    _shop_show(product)
+
+
+def _shop_show(p) -> None:
+    console.print(f"[bold]{p.title}[/]  ({p.kind}, {p.price:.2f} {p.currency}, {p.status})  ref {p.id}")
+    if p.idea:
+        console.print(f"Why: {p.idea.why_it_will_sell}", markup=False)
+    for k, v in p.specs.items():
+        console.print(f"  {k}: {v}", markup=False)
+    for c in p.checks:
+        console.print(f"  {'✅' if c.ok else '⚠️ '} {c.name}: {c.detail}", markup=False)
+    for role, path in p.files.items():
+        console.print(f"  file {role}: {path}", markup=False)
+    for x in p.listings:
+        console.print(f"  listed {x.channel}: {x.status} {x.url or ''} {x.detail[:120]}", markup=False)
+    if p.attention:
+        console.print(f"[yellow]Look first: {p.attention}[/]")
+    if p.error:
+        console.print(f"[red]{p.error}[/]")
+
+
+@shop_app.command("list")
+def shop_list(status: Annotated[str | None, typer.Option(help="designing | ready | live | rejected | failed")] = None,
+              config: ConfigOpt = None, data: DataOpt = Path("data")) -> None:
+    """Every product (newest first)."""
+    pipe = _shop_pipeline(config, data)
+    _product_table(sorted(pipe.store.list_products(status), key=lambda p: p.updated_at, reverse=True))
+
+
+@shop_app.command("show")
+def shop_show(product_id: str, config: ConfigOpt = None, data: DataOpt = Path("data")) -> None:
+    """One product: specs, checks, files and listings."""
+    pipe = _shop_pipeline(config, data)
+    _shop_show(pipe.store.get_product(product_id))
+
+
+def _shop_op(op: str, product_id: str | None, config: Path | None, data: Path, note: str = "") -> None:
+    pipe = _shop_pipeline(config, data)
+    ok, detail = pipe.shop_command(op, product_id, {"via": "the command line", **({"note": note} if note else {})})
+    console.print(("[green]" if ok else "[red]") + detail.replace("[", "\\[") + "[/]")
+    if not ok:
+        raise typer.Exit(1)
+
+
+@shop_app.command("approve")
+def shop_approve(product_id: Annotated[str | None, typer.Argument(help="Default: the only product waiting")] = None,
+                 config: ConfigOpt = None, data: DataOpt = Path("data")) -> None:
+    """Go live: Printify publishes the shirt, the Meta catalog lists it, the promo video is scheduled."""
+    _shop_op("approve", product_id, config, data)
+
+
+@shop_app.command("reject")
+def shop_reject(product_id: str, config: ConfigOpt = None, data: DataOpt = Path("data")) -> None:
+    """Reject a waiting product, or take a live one down everywhere."""
+    _shop_op("reject", product_id, config, data)
+
+
+@shop_app.command("retry")
+def shop_retry(product_id: str, config: ConfigOpt = None, data: DataOpt = Path("data")) -> None:
+    """Design a failed or rejected product again."""
+    _shop_op("retry", product_id, config, data)
+
+
+@shop_app.command("preview")
+def shop_preview(product_id: Annotated[str | None, typer.Argument(help="Default: the store page")] = None,
+                 out: Annotated[Path | None, typer.Option(help="Write the HTML here")] = None,
+                 config: ConfigOpt = None, data: DataOpt = Path("data")) -> None:
+    """The public store or product page as buyers will see it (pictures from the local files)."""
+    from .shop import storefront
+
+    pipe = _shop_pipeline(config, data)
+    sc = pipe.config.shop
+    if product_id:
+        product = pipe.store.get_product(product_id)
+        html = storefront.product_page(product, brand=pipe.shop_brand, whatsapp=sc.whatsapp.number,
+                                       order_text=sc.whatsapp.order_text, base="")
+    else:
+        html = storefront.store_page([p for p in pipe.store.list_products() if p.status in ("ready", "live")],
+                                     brand=pipe.shop_brand, tagline=sc.niche or pipe.config.channel.audience,
+                                     preview=True)
+    target = out or (pipe.store.product_dir(product_id) / "page.html" if product_id else Path(data) / "store.html")
+    target.write_text(storefront.localize(html, pipe.store.product_dir, Path(data) / "store.html"), "utf-8")
+    console.print(f"Wrote {target}")
+
+
+@shop_app.command("printify")
+def shop_printify(blueprint: Annotated[int | None, typer.Option(help="Show this blueprint's print providers")] = None,
+                  provider: Annotated[int | None, typer.Option(help="With --blueprint: its colours and sizes")] = None,
+                  config: ConfigOpt = None, data: DataOpt = Path("data")) -> None:
+    """Your Printify shops (for PRINTIFY_SHOP_ID), a blueprint's providers, a provider's colours and sizes."""
+    pipe = _shop_pipeline(config, data)
+    client = pipe.printify()
+    if client is None:
+        console.print("[red]Set PRINTIFY_API_TOKEN (or connect Printify on the dashboard's Connect page).[/]")
+        raise typer.Exit(1)
+    bp = blueprint or pipe.config.shop.tee.blueprint_id
+    if provider:
+        variants = client.variants(bp, provider)
+        colors = sorted({v.get("options", {}).get("color", "") for v in variants} - {""})
+        sizes = sorted({v.get("options", {}).get("size", "") for v in variants} - {""})
+        console.print(f"Blueprint {bp} · provider {provider}: {len(variants)} variants")
+        console.print(f"Colours ({len(colors)}): {', '.join(colors)}", markup=False)
+        console.print(f"Sizes: {', '.join(sizes)}", markup=False)
+        return
+    table = Table("shop id", "title", "sales channel")
+    for s in client.shops():
+        table.add_row(str(s.get("id")), str(s.get("title", "")), str(s.get("sales_channel", "")))
+    console.print(table)
+    table = Table(f"provider id (blueprint {bp})", "name", "location")
+    for p in client.providers(bp):
+        loc = p.get("location") or {}
+        table.add_row(str(p.get("id")), str(p.get("title", "")), ", ".join(str(v) for v in (loc.get("country"),
+                                                                                           loc.get("region")) if v))
+    console.print(table)
+
+
+@shop_app.command("whatsapp-test")
+def shop_whatsapp_test(to: Annotated[str | None, typer.Option(help="Digits; default WHATSAPP_OWNER")] = None,
+                       config: ConfigOpt = None, data: DataOpt = Path("data")) -> None:
+    """Send yourself one WhatsApp message to check the token, the number and the 24-hour window."""
+    from .shop.whatsapp import WhatsAppError
+
+    pipe = _shop_pipeline(config, data)
+    client, owner = pipe.whatsapp(), to or pipe._secret("whatsapp_owner")
+    if client is None or not owner:
+        console.print("[red]Set WHATSAPP_TOKEN, WHATSAPP_PHONE_NUMBER_ID and WHATSAPP_OWNER first.[/]")
+        raise typer.Exit(1)
+    try:
+        info = client.check()
+        console.print(f"Number: {info.get('display_phone_number', '?')} ({info.get('verified_name', '?')})",
+                      markup=False)
+        client.text(owner, f"✅ {pipe.shop_brand}: WhatsApp is connected. Reply 'shop' to see what's waiting.")
+        console.print(f"[green]Sent to +{owner}[/]")
+    except WhatsAppError as exc:
+        hint = (" — the 24-hour window is closed: message the business number from your phone first, or set "
+                "shop.whatsapp.template") if exc.code in (131047, 470) else ""
+        console.print(f"[red]{exc}{hint}[/]")
+        raise typer.Exit(1) from exc
+
+
 if __name__ == "__main__":  # pragma: no cover
     app()

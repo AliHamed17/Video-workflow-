@@ -36,7 +36,9 @@ HELP = ("Commands:\n/list — items in progress\n/status <id> — one video, wit
         "/deals — sponsorship deals and what's booked\n"
         "/autopilot — on/paused, today's spend vs cap · /ready — what's still missing to run alone\n"
         "/alerts · /plan — the content calendar · /digest — summary now\n"
-        "/pause · /resume — stop or restart the autopilot (nothing new is written, rendered or posted while paused)")
+        "/pause · /resume — stop or restart the autopilot (nothing new is written, rendered or posted while paused)\n"
+        "/shop — products waiting and live · /shop approve|reject|retry <id> · /shop make [tee|print] · "
+        "/shop ideas")
 
 
 class TelegramBot:
@@ -152,6 +154,8 @@ class TelegramBot:
             self.say(self.replies_text())
         elif command in ("/send", "/skip"):
             self.say(self.answer(command, rest.strip()))
+        elif command == "/shop":
+            self.say(self.shop(rest.strip()))
         elif command == "/ready":
             self.say(self.ready_text())
         elif command == "/autopilot":
@@ -166,7 +170,37 @@ class TelegramBot:
         else:
             self.say(HELP)
 
+    def shop(self, arg: str) -> str:
+        """/shop — status; /shop approve|reject|retry <id>; /shop make [tee|print]; /shop ideas."""
+        if not self.pipeline.config.shop.enabled:
+            return "The shop is off (shop.enabled: false in the channel config)."
+        op, _, rest = arg.partition(" ")
+        op, rest = (op.lower() or "status"), rest.strip()
+        if op in ("approve", "reject", "retry"):
+            return self.act(f"shop_{op}", rest)
+        if op in ("make", "ideas"):
+            # Designing takes minutes (a Blender print about four): queued for the next cycle, not run in the bot.
+            requests = self.store.kv_get("pending_requests", [])
+            requests.append({"shop": {"op": op, "via": "telegram",
+                                      **({"kind": rest} if rest in ("tee", "print") else {})}})
+            self.store.kv_set("pending_requests", requests)
+            self.on_change()
+            return ("🛍️ Queued: a new " + {"tee": "t-shirt", "print": "3D print"}.get(rest, "product")
+                    + " is designed on the next cycle; it comes back here for your approval."
+                    if op == "make" else "💡 Queued: fresh product ideas on the next cycle.")
+        return self.pipeline.shop_status_text(help_=op == "help")
+
     def act(self, action: str, item_id: str) -> str:
+        if action.startswith("shop_"):              # the Publish / Reject buttons on a product notice
+            op = action.removeprefix("shop_")
+            if op not in ("approve", "reject", "retry"):
+                return f"Unknown action {action!r}"
+            if not item_id and op != "approve":
+                return f"Usage: /shop {op} <product id>"
+            ok, detail = self.pipeline.shop_command(op, item_id or None, {"via": "telegram"})
+            if ok:
+                self.on_change()
+            return detail if ok else f"Couldn't {op} {item_id or 'that'}: {detail}"
         if not item_id:
             return f"Usage: /{action} <item id>"
         try:

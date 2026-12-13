@@ -120,6 +120,9 @@ llm:
     translate: ["anthropic:claude-opus-5-5", "gemini:gemini-3.1-pro-preview", "openai:gpt-5.5"]
     planning:  ["anthropic:claude-opus-5-5", "openai:gpt-5.5", "gemini:gemini-3.1-pro-preview"]
     viral:     ["anthropic:claude-opus-5-5", "gemini:gemini-3.1-pro-preview", "openai:gpt-5.5"]
+    # The shop: product ideas, and a different family checking them for trademark / copyright risks.
+    merch:     ["anthropic:claude-opus-5-5", "openai:gpt-5.5", "gemini:gemini-3.1-pro-preview"]
+    ipcheck:   ["openai:gpt-5.5", "gemini:gemini-3.1-pro-preview", "anthropic:claude-opus-5-5"]
   effort:
     hooks: medium
     factcheck: high
@@ -334,11 +337,56 @@ experiments:
   min_per_arm: 4
   max_p: 0.1
 
+shop:
+  # Trend-driven merch (docs/SHOP.md): trends + the holiday calendar → product ideas → an IP check →
+  # t-shirts (print-ready files, mockups, a Printify draft) and 3D prints (Blender: model, printability
+  # checks, renders, STL pack) → a promo video → your approval on WhatsApp / Telegram / the dashboard →
+  # Printify + the Meta catalog (WhatsApp + Instagram shopping) + the promo on Reels and TikTok.
+  enabled: false
+  per_day: 1                  # products the daemon designs a day (each one waits for your approval)
+  kinds: [tee, print]         # alternated
+  brand: "Mind Blown Daily"
+  niche: "science lovers: witty science t-shirts and 3D-printed desk pieces for curious minds, teachers and students"
+  currency: USD
+  store_url: ""               # "" = the dashboard's public /store page (needs VW_CLOUD_URL)
+  ideas_per_run: 4
+  banned: []                  # extra brands / words never to use (famous brands and characters are blocked already)
+  auto_publish: false         # true: a product that passes every check goes live without you
+  catalog: true               # list approved products in the Meta catalog (META_CATALOG_ID)
+  tee:
+    blueprint_id: 12          # Bella+Canvas 3001 (`vw shop printify` lists blueprints' providers and colours)
+    print_provider_id: 0      # 0 = the first provider Printify lists
+    colors: [Black, White, Navy, Heather Grey]
+    sizes: [S, M, L, XL, 2XL]
+    price: 24.99
+    min_price: 19.99
+    max_price: 34.99
+    min_margin: 0.35          # every size clears Printify's cost by at least this share
+  print3d:
+    blender: blender          # the Blender 4.x binary
+    templates: [keychain, ornament, desk_sign, phone_stand, twist_vase]
+    bed_mm: [220, 220, 250]   # your printer's build volume
+    min_price: 9.99
+    max_price: 49.99
+    samples: 32               # Cycles samples per product still
+    turntable_frames: 36      # one full spin for the promo (0 = stills only)
+  promo:
+    enabled: true             # a 10-second vertical promo per approved product
+    platforms: [instagram, tiktok]
+    seconds: 10
+    hashtags: [smallbusiness, shopsmall, giftideas, newdrop, sciencegifts]
+  whatsapp:
+    number: ""                # your business WhatsApp number (digits only): the "Order on WhatsApp" links
+    approvals: true           # new products reach WHATSAPP_OWNER with Publish / Reject buttons
+    template: ""              # an approved message template, for when the 24-hour window is closed
+    auto_reply: false         # answer customers with the product's price and the store link
+    order_text: "Hi! I'd like to order: {title} (ref {id})"
+
 notify:
-  # log | telegram | slack | discord | webhook (credentials in .env)
+  # log | telegram | slack | discord | webhook | whatsapp (credentials in .env)
   channels: [log, telegram]
   events: [needs_approval, awaiting_render, preview_ready, scheduled, published, failed, rejected, digest, alert, viral,
-           community]
+           community, shop]
 
 runtime:
   workers: 3                    # items processed in parallel

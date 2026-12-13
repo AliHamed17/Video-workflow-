@@ -92,7 +92,7 @@ class AutopilotFlow:
             return report
         today = self.local_now().date()
         everything = self.store.list()
-        made = [i for i in everything if i.created_at.astimezone(self.tz).date() == today]
+        made = [i for i in everything if i.created_at.astimezone(self.tz).date() == today and i.kind != "promo"]
         good = [i for i in made if i.stage not in (Stage.REJECTED, Stage.FAILED) and i.attention is None]
         report["good_today"], report["attempts_today"] = len(good), len(made)
         need = min(ap.videos_per_day - len(good), ap.max_attempts_per_day - len(made))
@@ -218,6 +218,12 @@ class AutopilotFlow:
                     break
             if made:
                 report["cartoons"], report["active"] = made, True
+        if self.config.shop.enabled and self.config.shop.per_day > 0 and not self.autopilot_paused:
+            shop = self.shop_day()
+            if shop["made"]:
+                report["shop"], report["active"] = shop["made"], True
+            if shop["errors"]:
+                report["shop_errors"] = shop["errors"]
         if cast_made:
             report["cast"] = cast_made
         if report["active"] and self.compilation_due():

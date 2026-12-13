@@ -179,13 +179,90 @@ def make_cloud_handler(db_url: str | None = None, token: str | None = None, secr
             msg = b"Set VW_CLOUD_SECRET on the Vercel project" if not secret else b"Unauthorized"
             return self._send(503 if not secret else 401, msg, "text/plain")
 
+        # ---- the shop's public side: /store, /p/<id>, /api/whatsapp -----------------------------
+        def _wa_settings(self) -> dict[str, str]:
+            """WhatsApp webhook settings: the Vercel environment first, then the accounts on the Connect page."""
+            names = ("whatsapp_verify_token", "whatsapp_app_secret", "whatsapp_owner")
+            values = {n: os.environ.get(n.upper(), "") for n in names}
+            if not all(values.values()) and secret:
+                from ..connections import unseal
+                try:
+                    vault = unseal(store.kv_get("connections_vault"), secret)
+                except Exception:
+                    vault = {}
+                values = {n: values[n] or vault.get(n, "") for n in names}
+            return values
+
+        def _shop_public(self, path: str) -> bool:
+            from ..shop import storefront
+            snap = store.kv_get("shop") or {}
+            brand = snap.get("brand") or pipeline.config.channel.name
+            if path == "/store":
+                body = storefront.store_page(store.products(), brand=brand, tagline=snap.get("tagline", ""))
+                self._send(200, body.encode())
+                return True
+            parts = path.strip("/").split("/")
+            if parts[0] != "p" or len(parts) not in (2, 3):
+                return False
+            try:
+                product = store.product(parts[1])
+            except KeyError:
+                self._send(404, b"Not found", "text/plain")
+                return True
+            if len(parts) == 2:
+                if product.status not in storefront.PUBLIC_STATUS:
+                    self._send(404, b"Not found", "text/plain")
+                    return True
+                body = storefront.product_page(product, brand=brand, whatsapp=snap.get("whatsapp", ""),
+                                               order_text=snap.get("order_text", ""), base=self._base_url())
+                self._send(200, body.encode())
+                return True
+            name = parts[2]
+            found = store.get_media(product.id, name) if (product.status in storefront.PREVIEW_STATUS
+                                                          and name in storefront.public_names(product)) else None
+            if not found:
+                self._send(404, b"Not found", "text/plain")
+                return True
+            self._bytes(found[1], found[0])
+            return True
+
+        def _whatsapp_webhook(self, method: str):
+            from ..shop import whatsapp
+            settings = self._wa_settings()
+            if method == "GET":
+                params = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
+                challenge = whatsapp.verify_challenge(params, settings["whatsapp_verify_token"])
+                return self._send(200, challenge.encode(), "text/plain") if challenge else \
+                    self._send(403, b"Forbidden", "text/plain")
+            if not settings["whatsapp_app_secret"]:
+                return self._send(503, b"Set WHATSAPP_APP_SECRET (Connect page or Vercel)", "text/plain")
+            body = self._body()
+            if not whatsapp.valid_signature(body, self.headers.get("X-Hub-Signature-256"),
+                                            settings["whatsapp_app_secret"]):
+                return self._send(401, b"Bad signature", "text/plain")
+            try:
+                events = whatsapp.parse_events(json.loads(body or b"{}"))
+            except ValueError:
+                return self._send(400, b"Bad JSON", "text/plain")
+            queued = 0
+            for action, ref, args in whatsapp.commands_for(events, settings["whatsapp_owner"]):
+                if action == "shop" and args.get("op") != "message":
+                    args = {**args, "via": "whatsapp"}
+                store.enqueue(action, ref, args, source="whatsapp")
+                queued += 1
+            return self._json({"ok": True, "queued": queued})
+
         # ---- GET ----------------------------------------------------------------------
         def do_GET(self):  # noqa: N802
             pages.MEDIA_RESOLVER.set(resolve)  # per request (each request runs in its own context)
             url = urlparse(self.path)
             path = url.path
             if path == "/robots.txt":
-                return self._send(200, b"User-agent: *\nDisallow: /\n", "text/plain")
+                return self._send(200, b"User-agent: *\nAllow: /store\nAllow: /p/\nDisallow: /\n", "text/plain")
+            if (path == "/store" or path.startswith("/p/")) and self._shop_public(path):
+                return None
+            if path == "/api/whatsapp":
+                return self._whatsapp_webhook("GET")
             if path == "/healthz":
                 return self._json({"ok": True, "db": "postgres" if store.db.postgres else "sqlite",
                                    "token": bool(token), "secret": bool(secret)})
@@ -199,6 +276,12 @@ def make_cloud_handler(db_url: str | None = None, token: str | None = None, secr
                 if not allowed or not any(pysecrets.compare_digest(sent, s) for s in allowed):
                     return self._send(401, b"Unauthorized", "text/plain")
                 return self._json(watchdog(pipeline, store))
+            if path.startswith("/api/cloud/media/"):
+                if not self._worker_ok():
+                    return self._deny_worker()
+                segs = path.split("/")
+                found = store.get_media(segs[4], segs[5]) if len(segs) == 6 else None
+                return self._send(200, found[1], found[0]) if found else self._send(404, b"Not found", "text/plain")
             if path == "/api/cloud/connections":
                 # For a worker whose VW_CLOUD_SECRET is held by its environment's network secret (it can't
                 # open the vault itself). Whoever holds that secret can already open the vault: nothing new.
@@ -262,6 +345,8 @@ def make_cloud_handler(db_url: str | None = None, token: str | None = None, secr
                     return None
                 return self._send(401, LOGIN.format(css=CSS, next=escape(nxt, quote=True),
                                                     error="<p class=bad>Wrong password.</p>").encode())
+            if path == "/api/whatsapp":
+                return self._whatsapp_webhook("POST")
             if path == "/api/cloud/sync":
                 if not self._worker_ok():
                     return self._deny_worker()

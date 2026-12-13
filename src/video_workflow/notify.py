@@ -22,11 +22,11 @@ from .models import ContentItem
 log = logging.getLogger(__name__)
 
 Kind = Literal["needs_approval", "awaiting_render", "preview_ready", "scheduled", "published",
-               "failed", "rejected", "digest", "alert", "info", "viral", "community"]
+               "failed", "rejected", "digest", "alert", "info", "viral", "community", "shop"]
 
 ICONS = {"needs_approval": "📝", "awaiting_render": "🎬", "preview_ready": "👀", "scheduled": "⏰",
          "published": "🚀", "failed": "❌", "rejected": "🗑️", "digest": "📊", "alert": "🚨", "info": "ℹ️",
-         "viral": "🔥"}
+         "viral": "🔥", "shop": "🛍️"}
 
 
 class Notice(BaseModel):
@@ -36,13 +36,15 @@ class Notice(BaseModel):
     item_id: str | None = None
     links: list[tuple[str, str]] = Field(default_factory=list)  # (label, url)
     actions: bool = False             # offer buttons
-    action: Literal["approve", "final"] = "approve"  # approve the script, or approve the final render
+    action: Literal["approve", "final", "shop"] = "approve"  # the script, the final render, or a shop product
     image: str | None = None          # local path (thumbnail)
 
     def plain(self) -> str:
         parts = [f"{ICONS.get(self.kind, '')} {self.title}".strip(), *self.lines]
         parts += [f"{label}: {url}" for label, url in self.links]
-        if self.actions and self.item_id:
+        if self.actions and self.item_id and self.action == "shop":
+            parts.append(f"Publish: vw shop approve {self.item_id}   Reject: vw shop reject {self.item_id}")
+        elif self.actions and self.item_id:
             verb = "approve-final" if self.action == "final" else "approve"
             parts.append(f"Approve: vw {verb} {self.item_id}   Reject: vw reject {self.item_id}")
         return "\n".join(parts)
@@ -93,6 +95,11 @@ class TelegramNotifier:
     def _markup(self, notice: Notice) -> dict | None:
         if not (notice.actions and notice.item_id):
             return None
+        if notice.action == "shop":
+            return {"inline_keyboard": [[
+                {"text": "✅ Publish", "callback_data": f"shop_approve:{notice.item_id}"},
+                {"text": "🗑️ Reject", "callback_data": f"shop_reject:{notice.item_id}"},
+            ]]}
         approve = ("🎬 Render final", "final") if notice.action == "final" else ("✅ Approve", "approve")
         return {"inline_keyboard": [[
             {"text": approve[0], "callback_data": f"{approve[1]}:{notice.item_id}"},
@@ -128,7 +135,9 @@ class SlackNotifier:
         if notice.lines:
             text += "\n" + "\n".join(notice.lines)
         text += "".join(f"\n<{url}|{label}>" for label, url in notice.links)
-        if notice.actions and notice.item_id:
+        if notice.actions and notice.item_id and notice.action == "shop":
+            text += f"\n`vw shop approve {notice.item_id}` · `vw shop reject {notice.item_id}`"
+        elif notice.actions and notice.item_id:
             verb = "approve-final" if notice.action == "final" else "approve"
             text += f"\n`vw {verb} {notice.item_id}` · `vw reject {notice.item_id}`"
         net.send(self.http, "POST", self.url, json={"text": text}).raise_for_status()
@@ -171,7 +180,9 @@ class Dispatcher:
                 log.warning("notifier %s failed: %s", notifier.name, exc)
 
 
-def build_dispatcher(config: NotifyConfig, secrets: Secrets, http: httpx.Client | None = None) -> Dispatcher:
+def build_dispatcher(config: NotifyConfig, secrets: Secrets, http: httpx.Client | None = None,
+                     whatsapp=None) -> Dispatcher:
+    """``whatsapp``: the shop's ShopWhatsAppConfig (its fallback template), for the whatsapp channel."""
     def s(v):
         return v.get_secret_value() if v is not None else None
 
@@ -187,6 +198,13 @@ def build_dispatcher(config: NotifyConfig, secrets: Secrets, http: httpx.Client 
             notifiers.append(DiscordNotifier(s(secrets.discord_webhook_url), http))
         elif channel == "webhook" and secrets.notify_webhook_url:
             notifiers.append(WebhookNotifier(s(secrets.notify_webhook_url), http))
+        elif channel == "whatsapp" and secrets.whatsapp_token and secrets.whatsapp_phone_number_id \
+                and secrets.whatsapp_owner:
+            from .shop.whatsapp import WhatsAppClient, WhatsAppNotifier
+            client = WhatsAppClient(s(secrets.whatsapp_token), secrets.whatsapp_phone_number_id,
+                                    secrets.instagram_graph_version, http)
+            notifiers.append(WhatsAppNotifier(client, secrets.whatsapp_owner, getattr(whatsapp, "template", ""),
+                                              getattr(whatsapp, "template_language", "en_US")))
         else:
             log.info("notify channel %s not configured (missing credentials) — skipped", channel)
     return Dispatcher(notifiers, config.events)

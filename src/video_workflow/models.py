@@ -726,6 +726,7 @@ class Listing(BaseModel):
     status: Literal["draft", "live", "skipped", "failed", "removed"] = "draft"
     remote_id: str | None = None
     url: str | None = None
+    images: list[str] = Field(default_factory=list)        # public photos the channel made (Printify mockups)
     detail: str = ""
     at: datetime = Field(default_factory=_now)
 
