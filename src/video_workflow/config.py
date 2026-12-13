@@ -64,6 +64,17 @@ class Secrets(BaseSettings):
     dashboard_token: SecretStr | None = None
 
     # Cloud control room (Vercel). `vw cloud deploy` fills these in.
+    # The shop (docs/SHOP.md): print-on-demand t-shirts, the product catalog, WhatsApp.
+    printify_api_token: SecretStr | None = None
+    printify_shop_id: str | None = None
+    whatsapp_token: SecretStr | None = None            # WhatsApp Cloud API (Meta), a system-user token
+    whatsapp_phone_number_id: str | None = None        # the business number that sends
+    whatsapp_owner: str | None = None                  # your own phone, international digits (approvals go here)
+    whatsapp_verify_token: SecretStr | None = None     # any string; the same one in the Meta webhook settings
+    whatsapp_app_secret: SecretStr | None = None       # the Meta app secret: proves webhook calls come from Meta
+    meta_catalog_id: str | None = None                 # Commerce Manager catalog (WhatsApp + Instagram shopping)
+    meta_catalog_token: SecretStr | None = None        # catalog_management; empty: the WhatsApp token is used
+
     vw_cloud_url: str | None = None
     vw_cloud_secret: SecretStr | None = None
     vercel_token: SecretStr | None = None      # empty in Claude Code cloud sessions (proxy injects it)
@@ -511,11 +522,11 @@ class SeoConfig(BaseModel):
 
 
 class NotifyConfig(BaseModel):
-    channels: list[Literal["telegram", "slack", "discord", "webhook", "log"]] = Field(
+    channels: list[Literal["telegram", "slack", "discord", "webhook", "whatsapp", "log"]] = Field(
         default_factory=lambda: ["log"])
     events: list[str] = Field(default_factory=lambda: [
         "needs_approval", "awaiting_render", "preview_ready", "scheduled", "published", "failed",
-        "rejected", "digest", "alert", "viral", "community"])
+        "rejected", "digest", "alert", "viral", "community", "shop"])
 
 
 class RuntimeConfig(BaseModel):
@@ -561,6 +572,86 @@ class CartoonConfig(BaseModel):
     hashtags: list[str] = Field(default_factory=lambda: ["animation", "deepsea", "science", "storytime", "anglerfish"])
 
 
+class TeeConfig(BaseModel):
+    """Print-on-demand t-shirts through Printify: the design is drawn here as a print-ready file, Printify
+    prints and ships each order. Find ids with `vw shop printify` (blueprint 12 = Bella+Canvas 3001)."""
+    enabled: bool = True
+    blueprint_id: int = 12
+    print_provider_id: int = 0          # 0: the first provider Printify lists for the blueprint
+    colors: list[str] = Field(default_factory=lambda: ["Black", "White", "Navy", "Heather Grey"])
+    sizes: list[str] = Field(default_factory=lambda: ["S", "M", "L", "XL", "2XL"])
+    price: float = 24.99                # the strategist may suggest a price inside [min_price, max_price]
+    min_price: float = 19.99
+    max_price: float = 34.99
+    min_margin: float = 0.35            # every size's price clears Printify's cost by this share
+    print_px: list[int] = Field(default_factory=lambda: [4500, 5400])   # 15 x 18 in at 300 DPI
+    font: str = ""                      # a .ttf/.otf for the type ("" = a bold system font)
+
+
+class Print3DConfig(BaseModel):
+    """3D-printable products modelled and checked in Blender (headless): sold as made-to-order prints
+    (WhatsApp / the catalog) and as a ready-to-sell file pack (STL + renders + print settings)."""
+    enabled: bool = True
+    blender: str = "blender"            # the Blender binary (4.x)
+    templates: list[str] = Field(default_factory=lambda: [
+        "keychain", "ornament", "desk_sign", "phone_stand", "twist_vase"])
+    bed_mm: list[float] = Field(default_factory=lambda: [220, 220, 250])   # your printer's build volume
+    min_wall_mm: float = 1.2
+    density: dict[str, float] = Field(default_factory=lambda: {"PLA": 1.24, "PETG": 1.27})   # g/cm³
+    infill_factor: float = 0.45         # solid share of a part (walls + ~20 % infill)
+    cost_per_kg: float = 22.0           # filament
+    grams_per_hour: float = 12.0
+    machine_per_hour: float = 0.6       # power + wear
+    packaging: float = 1.5
+    markup: float = 2.5                 # lowest price = cost x markup
+    min_price: float = 9.99
+    max_price: float = 49.99
+    samples: int = 32                   # Cycles samples per product still (1080 px)
+    turntable_frames: int = 36          # one full spin for the promo video (0 = stills only)
+    turntable_samples: int = 12
+    turntable_px: int = 720
+    font: str = ""                      # raised lettering ("" = a bold system font)
+    timeout_s: int = 1800
+
+
+class PromoConfig(BaseModel):
+    enabled: bool = True                # a short vertical promo for each product you approve
+    platforms: list[Platform] = Field(default_factory=lambda: ["instagram", "tiktok"])
+    seconds: float = 10.0
+    hashtags: list[str] = Field(default_factory=lambda: ["smallbusiness", "shopsmall", "giftideas", "newdrop"])
+
+
+class ShopWhatsAppConfig(BaseModel):
+    number: str = ""                    # your business WhatsApp number, digits only: the "Order" links
+    approvals: bool = True              # new products go to WHATSAPP_OWNER with Approve / Reject buttons
+    template: str = ""                  # an approved template, used when the 24-hour window is closed
+    template_language: str = "en_US"
+    auto_reply: bool = False            # answer a customer's message with the store link (off: you reply)
+    order_text: str = "Hi! I'd like to order: {title} (ref {id})"
+
+
+class ShopConfig(BaseModel):
+    """Trend-driven merch: t-shirts (Printify) and 3D-printed products (Blender), listed in the Meta catalog
+    (WhatsApp + Instagram), approved from WhatsApp / Telegram / the dashboard, promoted on Reels and TikTok.
+    See docs/SHOP.md."""
+    enabled: bool = False
+    per_day: int = 1                    # products the autopilot designs a day (0 = only on demand)
+    kinds: list[Literal["tee", "print"]] = Field(default_factory=lambda: ["tee", "print"])
+    brand: str = ""                     # on products and listings ("" = the channel name)
+    niche: str = ""                     # who you sell to ("" = the channel's audience)
+    currency: str = "USD"
+    store_url: str = ""                 # your storefront; "" = the cloud dashboard's public /store page
+    ideas_per_run: int = 4              # product ideas per strategist call (half tees, half prints)
+    banned: list[str] = Field(default_factory=list)   # extra brands / words never to use
+    auto_publish: bool = False          # true: a product that passes every check goes live without you
+    catalog: bool = True                # list products in the Meta catalog when META_CATALOG_ID is set
+    trends: TrendsConfig | None = None  # the shop's own trend sources (None: the channel's)
+    tee: TeeConfig = Field(default_factory=TeeConfig)
+    print3d: Print3DConfig = Field(default_factory=Print3DConfig)
+    promo: PromoConfig = Field(default_factory=PromoConfig)
+    whatsapp: ShopWhatsAppConfig = Field(default_factory=ShopWhatsAppConfig)
+
+
 class AppConfig(BaseModel):
     channel: ChannelConfig
     video: VideoConfig = Field(default_factory=VideoConfig)
@@ -585,6 +676,7 @@ class AppConfig(BaseModel):
     content: ContentConfig = Field(default_factory=ContentConfig)
     characters: CharactersConfig = Field(default_factory=CharactersConfig)
     cartoon: CartoonConfig = Field(default_factory=CartoonConfig)
+    shop: ShopConfig = Field(default_factory=ShopConfig)
 
     @classmethod
     def load(cls, path: str | Path) -> AppConfig:

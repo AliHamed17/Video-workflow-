@@ -560,8 +560,9 @@ class Event(BaseModel):
 class ContentItem(BaseModel):
     id: str = Field(default_factory=lambda: uuid.uuid4().hex[:10])
     channel: str
-    kind: Literal["short", "compilation", "cartoon"] = "short"
+    kind: Literal["short", "compilation", "cartoon", "promo"] = "short"   # promo: a shop product's ad
     platforms: list[str] | None = None      # where this one goes (None: publish.platforms)
+    product_id: str | None = None           # promo: the shop product it advertises
     compiled_from: list[str] = Field(default_factory=list)   # a compilation's Shorts, in order
     experiment: dict[str, str] | None = None   # {"id": ..., "arm": ...} when this video is part of an A/B test
     caption_tracks: list[str] = Field(default_factory=list)  # subtitle languages uploaded to YouTube
@@ -639,3 +640,143 @@ class ContentItem(BaseModel):
     @property
     def total_views(self) -> int:
         return sum(m.views or 0 for m in self.metrics.values())
+
+
+# --------------------------------------------------------------------------------------
+# The shop: merch ideas (LLM schemas) and products (state)
+# --------------------------------------------------------------------------------------
+
+TEE_STYLES = ("bold_stack", "badge", "retro_sunset", "minimal_line", "split_type")
+TEE_MOTIFS = ("none", "atom", "planet", "rocket", "dna", "wave", "mountain", "sun", "star", "heart", "lightning",
+              "paw", "leaf", "coffee", "snowflake", "tree", "moon", "flask")
+TEE_PALETTES = ("sunset", "ocean", "neon", "earth", "mono", "candy", "forest", "gold", "retro", "ice")
+PRINT_TEMPLATES = ("keychain", "ornament", "desk_sign", "phone_stand", "twist_vase")
+FILAMENT_COLORS = ("matte black", "white", "silver", "gold silk", "red", "sky blue", "navy", "forest green",
+                   "orange", "pink", "purple", "marble")
+
+
+class TeeIdea(BaseModel):
+    title: str = Field(description="Listing title buyers search for, under 80 characters, no brand names")
+    slogan: str = Field(description="The big words on the shirt: 2-5 words, under 26 characters, original")
+    subline: str = Field(description="A small line under the slogan, under 30 characters, or ''")
+    motif: str = Field(description="Artwork drawn with the words, one of: " + ", ".join(TEE_MOTIFS))
+    style: str = Field(description="Layout, one of: bold_stack (stacked huge words), badge (round emblem), "
+                                   "retro_sunset (striped 70s sun), minimal_line (small, elegant), "
+                                   "split_type (solid + outline lines)")
+    palette: str = Field(description="Colours, one of: " + ", ".join(TEE_PALETTES))
+    audience: str = Field(description="Who buys it, in a few words (e.g. 'science teachers', 'new dads')")
+    occasion: str = Field(description="The moment it sells for (a holiday, season, event) or 'evergreen'")
+    trend: str = Field(description="The trend signal it rides, quoted from the list, or 'evergreen'")
+    why_it_will_sell: str = Field(description="One sentence: the buyer, the moment and why they want it now")
+    description: str = Field(description="Listing description: 2-4 short sentences for the buyer")
+    tags: list[str] = Field(description="13 search tags buyers type, lowercase, 1-3 words each")
+    price: float = Field(description="Suggested price in the shop currency")
+    score: float = Field(description="Your honest 0-10 estimate of how well it sells")
+
+
+class PrintIdea(BaseModel):
+    title: str = Field(description="Listing title buyers search for, under 80 characters, no brand names")
+    template: str = Field(description="What gets printed, one of: keychain (name tag), ornament (round "
+                                      "hanging ornament), desk_sign (angled name plate), phone_stand, "
+                                      "twist_vase (decorative spiral vase, no text)")
+    text: str = Field(description="The raised lettering: under 16 characters ('' for twist_vase); a sample "
+                                  "name when the buyer personalises it")
+    personalized: bool = Field(description="True when each buyer chooses their own text (names sell best)")
+    size_mm: float = Field(description="The longest side in millimetres (keychain 50-70, ornament 70-90, "
+                                       "desk_sign 120-200, phone_stand 70-90, twist_vase 100-180)")
+    color: str = Field(description="Filament colour, one of: " + ", ".join(FILAMENT_COLORS))
+    material: str = Field(description="PLA or PETG")
+    audience: str = Field(description="Who buys it, in a few words")
+    occasion: str = Field(description="The moment it sells for (a holiday, season, event) or 'evergreen'")
+    trend: str = Field(description="The trend signal it rides, quoted from the list, or 'evergreen'")
+    why_it_will_sell: str = Field(description="One sentence: the buyer, the moment and why they want it now")
+    description: str = Field(description="Listing description: 2-4 short sentences for the buyer")
+    tags: list[str] = Field(description="13 search tags buyers type, lowercase, 1-3 words each")
+    price: float = Field(description="Suggested price in the shop currency")
+    score: float = Field(description="Your honest 0-10 estimate of how well it sells")
+
+
+class ProductIdeas(BaseModel):
+    tees: list[TeeIdea]
+    prints: list[PrintIdea]
+
+
+class IPCheck(BaseModel):
+    index: int = Field(description="The idea's number in the list")
+    title: str
+    verdict: Literal["ok", "revise", "reject"] = Field(
+        description="ok: original and safe to sell; revise: fixable risk (say how); reject: trademark, "
+                    "copyrighted character/lyric, real person, hateful or misleading")
+    risks: list[str] = Field(description="Each concrete risk: a protected name, phrase, logo, person ... ([] if none)")
+    fix: str = Field(description="For 'revise': the exact safe replacement wording; otherwise ''")
+
+
+class IPReviews(BaseModel):
+    reviews: list[IPCheck]
+
+
+class ProductCheck(BaseModel):
+    name: str
+    ok: bool
+    detail: str = ""
+
+
+class Listing(BaseModel):
+    channel: str                         # printify | catalog | promo
+    status: Literal["draft", "live", "skipped", "failed", "removed"] = "draft"
+    remote_id: str | None = None
+    url: str | None = None
+    detail: str = ""
+    at: datetime = Field(default_factory=_now)
+
+
+class ProductEvent(BaseModel):
+    at: datetime = Field(default_factory=_now)
+    status: str
+    note: str = ""
+
+
+class Product(BaseModel):
+    """One shop product: the idea, its files and checks, and where it is listed."""
+
+    id: str = Field(default_factory=lambda: uuid.uuid4().hex[:10])
+    kind: Literal["tee", "print"]
+    status: Literal["designing", "ready", "live", "rejected", "failed"] = "designing"
+    title: str
+    description: str = ""
+    tags: list[str] = Field(default_factory=list)
+    price: float = 0
+    currency: str = "USD"
+    tee: TeeIdea | None = None
+    model3d: PrintIdea | None = None
+    ip: IPCheck | None = None
+    checks: list[ProductCheck] = Field(default_factory=list)
+    files: dict[str, str] = Field(default_factory=dict)      # role -> local path (print_light, hero, stl ...)
+    specs: dict[str, str] = Field(default_factory=dict)      # the requirement sheet shown to you and buyers
+    listings: list[Listing] = Field(default_factory=list)
+    promo_item: str | None = None                             # the promo video's ContentItem id
+    attention: str | None = None                              # why a human must look before it goes live
+    error: str | None = None
+    created_at: datetime = Field(default_factory=_now)
+    updated_at: datetime = Field(default_factory=_now)
+    history: list[ProductEvent] = Field(default_factory=list)
+
+    @property
+    def idea(self) -> TeeIdea | PrintIdea:
+        return self.tee if self.kind == "tee" else self.model3d
+
+    @property
+    def failed_checks(self) -> list[ProductCheck]:
+        return [c for c in self.checks if not c.ok]
+
+    def listing(self, channel: str) -> Listing | None:
+        return next((entry for entry in reversed(self.listings) if entry.channel == channel), None)
+
+    def set_listing(self, entry: Listing) -> Listing:
+        self.listings = [x for x in self.listings if x.channel != entry.channel] + [entry]
+        return entry
+
+    def move(self, status: str, note: str = "") -> None:
+        self.status = status
+        self.updated_at = _now()
+        self.history.append(ProductEvent(status=status, note=note[:300]))

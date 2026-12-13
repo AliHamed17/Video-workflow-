@@ -1,4 +1,4 @@
-"""SQLite persistence: items (full JSON), leases (one worker per item) and small key/value state.
+"""SQLite persistence: items (full JSON), shop products, leases (one worker per item) and small key/value state.
 
 WAL mode + a busy timeout let the daemon, the dashboard, the Telegram bot and manual `vw`
 commands share one database safely.
@@ -17,7 +17,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from .models import ContentItem, Stage
+from .models import ContentItem, Product, Stage
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS items (
@@ -50,6 +50,14 @@ CREATE TABLE IF NOT EXISTS events (
 );
 CREATE INDEX IF NOT EXISTS events_item ON events(item_id);
 CREATE INDEX IF NOT EXISTS events_at ON events(at);
+CREATE TABLE IF NOT EXISTS products (
+    id          TEXT PRIMARY KEY,
+    kind        TEXT NOT NULL,
+    status      TEXT NOT NULL,
+    created_at  TEXT NOT NULL,
+    updated_at  TEXT NOT NULL,
+    data        TEXT NOT NULL
+);
 """
 
 
@@ -123,6 +131,40 @@ class Store:
             rows = conn.execute(
                 "SELECT data FROM items ORDER BY created_at DESC LIMIT ?", (limit,)).fetchall()
         return [ContentItem.model_validate_json(r[0]).idea.title for r in rows]
+
+    # ---- shop products --------------------------------------------------------------------
+    def product_dir(self, product_id: str) -> Path:
+        path = self.data_dir / "products" / product_id
+        path.mkdir(parents=True, exist_ok=True)
+        return path
+
+    def save_product(self, product: Product) -> Product:
+        with self._conn() as conn:
+            conn.execute(
+                """INSERT INTO products (id, kind, status, created_at, updated_at, data) VALUES (?, ?, ?, ?, ?, ?)
+                   ON CONFLICT(id) DO UPDATE SET status=excluded.status, updated_at=excluded.updated_at,
+                     data=excluded.data""",
+                (product.id, product.kind, product.status, product.created_at.isoformat(),
+                 product.updated_at.isoformat(), product.model_dump_json()))
+        return product
+
+    def get_product(self, product_id: str) -> Product:
+        with self._conn() as conn:
+            rows = conn.execute("SELECT data FROM products WHERE id = ? OR id LIKE ? ORDER BY id LIMIT 2",
+                                (product_id, f"{product_id}%")).fetchall()
+        if not rows:
+            raise KeyError(f"No product with id {product_id!r}")
+        if len(rows) > 1:
+            raise KeyError(f"Id prefix {product_id!r} is ambiguous")
+        return Product.model_validate_json(rows[0][0])
+
+    def list_products(self, status: str | None = None) -> list[Product]:
+        query, args = "SELECT data FROM products", ()
+        if status:
+            query, args = query + " WHERE status = ?", (status,)
+        with self._conn() as conn:
+            rows = conn.execute(query + " ORDER BY created_at", args).fetchall()
+        return [Product.model_validate_json(r[0]) for r in rows]
 
     # ---- leases ---------------------------------------------------------------------------
     @contextmanager

@@ -8,9 +8,13 @@ from video_workflow.models import (
     CompilationCopy,
     Idea,
     IdeaBatch,
+    IPCheck,
+    IPReviews,
     Packaging,
     Playbook,
     PlaybookRule,
+    PrintIdea,
+    ProductIdeas,
     RenderPlan,
     Review,
     Script,
@@ -18,6 +22,7 @@ from video_workflow.models import (
     ShotPrompt,
     SocialMeta,
     SponsorPitch,
+    TeeIdea,
     TrendRadar,
     TrendTopic,
     ViralAnalysis,
@@ -27,7 +32,8 @@ from video_workflow.models import (
 
 LLM_SCHEMAS = [Idea, IdeaBatch, Shot, Script, ShotPrompt, RenderPlan, Review, YouTubeMeta,
                SocialMeta, Packaging, ViralConcept, ViralAnalysis, TrendTopic, TrendRadar, Playbook,
-               PlaybookRule, AudienceRequest, CompilationCopy, SponsorPitch, CastMember, CastPlan]
+               PlaybookRule, AudienceRequest, CompilationCopy, SponsorPitch, CastMember, CastPlan,
+               TeeIdea, PrintIdea, ProductIdeas, IPCheck, IPReviews]
 
 
 @pytest.mark.parametrize("schema", LLM_SCHEMAS, ids=lambda s: s.__name__)
