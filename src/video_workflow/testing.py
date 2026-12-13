@@ -5,10 +5,12 @@ Nothing here touches the network.
 
 from __future__ import annotations
 
+import base64
 import json
 import re
 from collections import defaultdict
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from urllib.parse import parse_qsl
 
 import httpx
@@ -30,11 +32,15 @@ from .models import (
     HookSet,
     Idea,
     IdeaBatch,
+    IPCheck,
+    IPReviews,
     Localization,
     LocalizedShot,
     Packaging,
     Playbook,
     PlaybookRule,
+    PrintIdea,
+    ProductIdeas,
     RenderPlan,
     ReplyBatch,
     ReplyOption,
@@ -45,6 +51,7 @@ from .models import (
     ShotQA,
     SocialMeta,
     SponsorPitch,
+    TeeIdea,
     TrendRadar,
     TrendTopic,
     ViralAnalysis,
@@ -270,6 +277,10 @@ class FakePlatforms:
         self.telegram_messages: list[dict] = []
         self.viral = viral_fixtures()
         self.posted: list[tuple[str, dict]] = []   # replies, first comments and title updates we "posted"
+        # the shop: Printify (token pf-token, shop 5551), the Meta catalog CAT9, the WhatsApp number PH123
+        self.shop: dict = {"products": {}, "uploads": [], "published": [], "unpublished": [], "deleted": [],
+                           "external": {}, "catalog": {}, "batches": [], "whatsapp": [], "media": 0,
+                           "window_closed": False}
 
     def client(self) -> httpx.Client:
         return httpx.Client(transport=httpx.MockTransport(self.handle))
@@ -278,6 +289,9 @@ class FakePlatforms:
         host, path = req.url.host, req.url.path
         self.calls.append((req.method, f"{host}{path}"))
         ok = {"error": {"code": "ok"}}
+        shop = self._shop_route(req, host, path)
+        if shop is not None:
+            return shop
         # YouTube
         if host == "oauth2.googleapis.com":
             return httpx.Response(200, json={"access_token": "yt-token"})
@@ -491,6 +505,226 @@ class FakePlatforms:
                                             "</title></item><item><title>octopus intelligence</title></item>"
                                             "</channel></rss>")
         return httpx.Response(404, json={"error": f"fake platform has no route for {host}{path}"})
+
+
+    # ---- the shop ----------------------------------------------------------------------------------
+    PRINTIFY_SIZES = ("S", "M", "L", "XL", "2XL", "3XL")
+
+    def printify_variants(self) -> list[dict]:
+        """Bella+Canvas 3001 at a provider: 5 colours (Kelly sold out) x 6 sizes."""
+        out, vid = [], 18000
+        for color in ("Black", "White", "Navy", "Athletic Heather", "Kelly"):
+            for size in self.PRINTIFY_SIZES:
+                vid += 1
+                out.append({"id": vid, "title": f"{color} / {size}", "options": {"color": color, "size": size},
+                            "placeholders": [{"position": "front", "height": 5400, "width": 4500}],
+                            "is_available": color != "Kelly"})
+        return out
+
+    @staticmethod
+    def _printify_cost(title: str) -> int:
+        size = title.rsplit("/", 1)[-1].strip()
+        return {"2XL": 1750, "3XL": 1990}.get(size, 1180)       # cents; 2XL needs a higher price at 35 %
+
+    def _shop_route(self, req: httpx.Request, host: str, path: str) -> httpx.Response | None:
+        if host == "api.printify.com":
+            return self._printify(req, path.removeprefix("/v1"))
+        m = re.fullmatch(r"/v[\d.]+/(CAT9|PH123)(/[\w_]+)?", path) if host == "graph.facebook.com" else None
+        if not m:
+            return None
+        if req.headers.get("authorization") not in ("Bearer wa-token", "Bearer cat-token"):
+            return httpx.Response(401, json={"error": {"code": 190, "message": "Invalid OAuth access token"}})
+        what, sub = m.group(1), m.group(2) or ""
+        if what == "CAT9":
+            if sub == "/items_batch" and req.method == "POST":
+                form = dict(parse_qsl(req.content.decode()))
+                requests = json.loads(form["requests"])
+                self.shop["batches"].append(requests)
+                problems = []
+                for r in requests:
+                    data = r["data"]
+                    if r["method"] == "DELETE":
+                        self.shop["catalog"].pop(data["id"], None)
+                    elif not str(data.get("image_link", "")).startswith("https://"):
+                        problems.append({"retailer_id": data["id"], "errors": [{"message": "image_link is not a public URL"}]})
+                    else:
+                        self.shop["catalog"][data["id"]] = data
+                return httpx.Response(200, json={"handles": [f"h{len(self.shop['batches'])}"],
+                                                 "validation_status": problems})
+            if sub == "/check_batch_request_status":
+                return httpx.Response(200, json={"data": [{"status": "finished", "errors_total_count": 0}]})
+            return httpx.Response(200, json={"id": "CAT9", "name": "Mind Blown Shop", "product_count": len(self.shop["catalog"])})
+        if sub == "/messages":
+            body = json.loads(req.content)
+            if self.shop["window_closed"] and body.get("type") != "template":
+                return httpx.Response(400, json={"error": {"code": 131047, "message": "Re-engagement message", "error_data": {
+                    "details": "More than 24 hours have passed since the recipient last replied"}}})
+            self.shop["whatsapp"].append(body)
+            return httpx.Response(200, json={"messaging_product": "whatsapp", "contacts": [{"wa_id": body["to"]}],
+                                             "messages": [{"id": f"wamid.{len(self.shop['whatsapp'])}"}]})
+        if sub == "/media" and req.method == "POST":
+            self.shop["media"] += 1
+            return httpx.Response(200, json={"id": f"media{self.shop['media']}"})
+        return httpx.Response(200, json={"display_phone_number": "+1 555 0100", "verified_name": "Mind Blown Shop",
+                                         "quality_rating": "GREEN"})
+
+    def _printify(self, req: httpx.Request, p: str) -> httpx.Response:
+        if req.headers.get("authorization") != "Bearer pf-token":
+            return httpx.Response(401, json={"code": 401, "message": "Unauthenticated."})
+        if p == "/shops.json":
+            return httpx.Response(200, json=[{"id": 5551, "title": "Mind Blown Shop", "sales_channel": "custom_integration"}])
+        if p == "/catalog/blueprints/12/print_providers.json":
+            return httpx.Response(200, json=[{"id": 29, "title": "Monster Digital",
+                                              "location": {"country": "US", "region": "CA"}}])
+        if p == "/catalog/blueprints/12/print_providers/29/variants.json":
+            return httpx.Response(200, json={"id": 29, "title": "Monster Digital", "variants": self.printify_variants()})
+        if p == "/uploads/images.json" and req.method == "POST":
+            body = json.loads(req.content)
+            raw = base64.b64decode(body["contents"])
+            self.shop["uploads"].append({"name": body["file_name"], "bytes": len(raw), "png": raw[:8] == b"\x89PNG\r\n\x1a\n"})
+            return httpx.Response(200, json={"id": f"img{len(self.shop['uploads'])}", "file_name": body["file_name"]})
+        m = re.fullmatch(r"/shops/5551/products(?:/(\w+))?(?:/(\w+))?\.json", p)
+        if not m:
+            return httpx.Response(404, json={"message": f"no route {p}"})
+        pid, action = m.group(1), m.group(2)
+        titles = {v["id"]: v["title"] for v in self.printify_variants()}
+        if pid is None and req.method == "POST":
+            body = json.loads(req.content)
+            pid = f"pf{len(self.shop['products']) + 1}"
+            asked = {v["id"]: v for v in body["variants"]}
+            variants = [{"id": vid, "title": t, "cost": self._printify_cost(t),
+                         "price": asked.get(vid, {}).get("price", 2499), "is_enabled": bool(asked.get(vid, {}).get("is_enabled"))}
+                        for vid, t in titles.items()]
+            areas = body["print_areas"]
+            assert all(a["placeholders"][0]["images"][0]["id"].startswith("img") for a in areas)
+            images = [{"src": f"https://images-api.printify.com/mockup/{pid}/{n}.jpg", "position": pos,
+                       "is_default": n == 1, "variant_ids": list(asked)} for n, pos in ((2, "back"), (1, "front"), (3, "front"))]
+            self.shop["products"][pid] = {"id": pid, "title": body["title"], "variants": variants, "images": images,
+                                         "print_areas": areas, "tags": body["tags"], "external": {}}
+            return httpx.Response(200, json=self.shop["products"][pid])
+        product = self.shop["products"].get(pid)
+        if product is None:
+            return httpx.Response(404, json={"message": "Product not found"})
+        if action == "publish":
+            self.shop["published"].append(pid)
+            return httpx.Response(200, json={})
+        if action == "publishing_succeeded":
+            product["external"] = json.loads(req.content)["external"]
+            self.shop["external"][pid] = product["external"]
+            return httpx.Response(200, json={})
+        if action == "unpublish":
+            self.shop["unpublished"].append(pid)
+            return httpx.Response(200, json={})
+        if req.method == "PUT":
+            for v in json.loads(req.content).get("variants", []):
+                row = next(x for x in product["variants"] if x["id"] == v["id"])
+                row.update(price=v["price"], is_enabled=v["is_enabled"])
+            return httpx.Response(200, json=product)
+        if req.method == "DELETE":
+            self.shop["deleted"].append(pid)
+            self.shop["products"].pop(pid)
+            return httpx.Response(200, json={})
+        return httpx.Response(200, json=product)
+
+
+def shop_fixtures() -> dict:
+    """The strategist's ideas and the IP reviewer's verdicts for the scripted LLM.
+
+    Ideas are numbered tees first: 0 a clean tee, 1 a tee riding a brand slogan (rejected), 2 a personalised
+    keychain, 3 a vase the reviewer wants renamed without saying how (stays 'revise', so it is never made)."""
+    tags = ["science teacher gift", "stay curious", "atom shirt", "chemistry tee", "physics gift", "nerd gift",
+            "science shirt", "teacher appreciation", "back to school", "stem gift", "curious mind", "lab tee",
+            "geek gift"]
+    tees = [
+        TeeIdea(title="Stay Curious Atom T-Shirt for Science Teachers", slogan="STAY CURIOUS", subline="ask the universe",
+                motif="atom", style="bold_stack", palette="sunset", audience="science teachers", occasion="back to school",
+                trend="evergreen", why_it_will_sell="Teachers buy a fun science tee for the first week of term.",
+                description="A bold atom and two words every science class needs. Soft, unisex and printed to order.",
+                tags=tags, price=24.99, score=8.4),
+        TeeIdea(title="Just Do Science Shirt", slogan="JUST DO IT SCIENCE", subline="", motif="lightning",
+                style="split_type", palette="neon", audience="gym nerds", occasion="evergreen", trend="evergreen",
+                why_it_will_sell="A sporty slogan everyone knows.", description="Sporty science.", tags=tags[:5],
+                price=26.0, score=9.1),
+    ]
+    prints = [
+        PrintIdea(title="Personalised Planet Name Keychain", template="keychain", text="NOVA", personalized=True,
+                  size_mm=60, color="sky blue", material="PLA", audience="space-loving kids", occasion="birthdays",
+                  trend="evergreen", why_it_will_sell="Parents order named keychains as party favours.",
+                  description="Your name on a sturdy little tag. Printed to order in matte PLA.",
+                  tags=["name keychain", "personalised gift", "space gift", "kids keychain", "party favour"],
+                  price=12.0, score=7.9),
+        PrintIdea(title="Spiral Galaxy Twist Vase", template="twist_vase", text="", personalized=False, size_mm=150,
+                  color="gold silk", material="PLA", audience="desk decor fans", occasion="holiday gifts",
+                  trend="evergreen", why_it_will_sell="A shiny spiral vase is an easy gift.",
+                  description="A spiral vase that catches the light.", tags=["twist vase", "desk decor", "gift"],
+                  price=18.0, score=7.2),
+    ]
+    reviews = IPReviews(reviews=[
+        IPCheck(index=0, title=tees[0].title, verdict="ok", risks=[], fix=""),
+        IPCheck(index=1, title=tees[1].title, verdict="reject", risks=["Nike's 'Just Do It' slogan"], fix=""),
+        IPCheck(index=2, title=prints[0].title, verdict="ok", risks=[], fix=""),
+        IPCheck(index=3, title=prints[1].title, verdict="revise", risks=["'Galaxy' is also a phone brand"], fix=""),
+    ])
+    return {ProductIdeas: ProductIdeas(tees=tees, prints=prints), IPReviews: reviews}
+
+
+class FakeBlender:
+    """Stands in for headless Blender: writes a small STL / GLB, Pillow studio 'renders' and turntable frames,
+    and returns the analysis the real job (shop/blender_job.py) returns."""
+
+    def __init__(self, fail: str | None = None, watertight: bool = True):
+        self.fail, self.watertight = fail, watertight
+        self.specs: list[dict] = []
+
+    def available(self) -> bool:
+        return True
+
+    def version(self) -> str:
+        return "4.0.2"
+
+    def run(self, spec: dict, work: Path) -> dict:
+        from PIL import Image, ImageDraw
+
+        from .shop.blender import BlenderError
+
+        self.specs.append(spec)
+        if self.fail:
+            raise BlenderError(self.fail)
+        out = Path(spec["out_dir"])
+        out.mkdir(parents=True, exist_ok=True)
+        (out / "model.stl").write_text("solid fake\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1 0 0\n"
+                                       "vertex 0 1 0\nendloop\nendfacet\nendsolid fake\n", "utf-8")
+        (out / "model.glb").write_bytes(b"glTF\x02\x00\x00\x00" + b"\x00" * 16)
+        files = {"stl": str(out / "model.stl"), "glb": str(out / "model.glb")}
+        hexc = spec["filament"]["hex"].lstrip("#")
+        ink = tuple(int(hexc[i:i + 2], 16) for i in (0, 2, 4))
+
+        def shot(path: Path, px: int, turn: float = 0.0) -> None:
+            img = Image.new("RGB", (px, px), (236, 233, 228))
+            d = ImageDraw.Draw(img)
+            w = int(px * (0.28 + 0.1 * abs(turn - 0.5)))
+            d.rounded_rectangle([px // 2 - w, px // 3, px // 2 + w, px * 2 // 3], radius=px // 14, fill=ink)
+            d.ellipse([px // 2 - px // 10, px // 2 - px // 10, px // 2 + px // 10, px // 2 + px // 10], fill=(40, 40, 44))
+            img.save(path)
+
+        if spec.get("render", True):
+            for name in ("hero", "angle2", "angle3")[: int(spec.get("stills", 3))]:
+                shot(out / f"{name}.png", int(spec["render_px"]) // 3)
+                files[name] = str(out / f"{name}.png")
+            frames = int(spec.get("turntable_frames", 0))
+            if frames:
+                spin = out / "turntable"
+                spin.mkdir(exist_ok=True)
+                for f in range(frames):
+                    shot(spin / f"{f + 1:04d}.png", int(spec["turntable_px"]) // 3, f / frames)
+                files["turntable"] = str(spin)
+        dims = [round(spec["size_mm"], 1), round(spec["size_mm"] * 0.45, 1), 4.0]
+        checks = [{"name": "watertight", "ok": self.watertight, "detail": "closed, manifold surface" if self.watertight
+                   else "3 open edges"},
+                  {"name": "fits_bed", "ok": True, "detail": f"{dims[0]} x {dims[1]} x {dims[2]} mm in a 220 x 220 x 250 bed"},
+                  {"name": "wall_thickness", "ok": True, "detail": "thinnest wall 2.4 mm (min 1.2)"}]
+        return {"ok": True, "blender": "4.0.2 (fake)", "files": files, "checks": checks, "dims_mm": dims,
+                "volume_cm3": 6.2, "triangles": 5120, "solid_share": None, "base_area_mm2": 900.0}
 
 
 class SimulatedHiggsfield:

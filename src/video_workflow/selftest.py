@@ -47,7 +47,7 @@ from .pipeline import Pipeline
 from .publishers import InstagramPublisher, TikTokPublisher, YouTubePublisher
 from .store import Store
 from .telegram_bot import TelegramBot
-from .testing import FakePlatforms, ScriptedLLM, demo_content
+from .testing import FakeBlender, FakePlatforms, ScriptedLLM, demo_content, shop_fixtures
 from .video import Editor, probe
 from .video.mock import MockGenerator
 from .voice import FliteVoice
@@ -128,6 +128,8 @@ def build(workdir: Path, config: AppConfig, width: int, height: int):
                                   token_path=workdir / "tiktok.token.json", poll_interval_s=0, **no_wait),
     }
     content = demo_content(3, 3)
+    content.update(shop_fixtures())
+    config.shop.enabled = False        # the shop step switches it on for itself (no surprise products elsewhere)
     bad = ShotQA(score=4.0, matches_brief=False, issues=["subject melts at the end of the shot"],
                  rerender=True, prompt_fix="keep the subject's shape stable for the whole shot")
     content[ShotQA] = [bad, content[ShotQA]]  # the first inspected shot is weak → one automatic re-render
@@ -437,6 +439,51 @@ def run(workdir: Path | None = None, config_path: Path = Path("config/channel.ex
         store.save(item)
         return (f"episode '{item.idea.title}': {len(tl['lines'])} voiced lines with lip-sync, events "
                 f"{', '.join(sorted(tl['events']))}, scored and rendered ({tl['duration']:.1f}s), ready to publish")
+
+    def shop():
+        sc = pipe.config.shop
+        sc.enabled, sc.per_day, sc.auto_publish, sc.kinds = True, 2, False, ["tee", "print"]
+        sc.tee.enabled, sc.print3d.enabled, sc.tee.print_px = True, True, [1500, 1800]
+        sc.promo.enabled, sc.promo.seconds, sc.promo.platforms = True, 4.0, ["instagram", "tiktok"]
+        sc.print3d.turntable_frames, sc.whatsapp.number, sc.whatsapp.approvals = 8, "15550002222", True
+        saved = pipe.secrets
+        pipe.secrets = saved.model_copy(update={
+            "printify_api_token": SecretStr("pf-token"), "whatsapp_token": SecretStr("wa-token"),
+            "whatsapp_phone_number_id": "PH123", "whatsapp_owner": "15550001111", "meta_catalog_id": "CAT9",
+            "meta_catalog_token": SecretStr("cat-token"), "vw_cloud_url": "https://shop.test"})
+        blender = FakeBlender()
+        pipe.blender_runner = lambda: blender
+        try:
+            day = pipe.shop_day()
+            assert len(day["made"]) == 2 and not day["errors"], day
+            tee, keychain = (store.get_product(pid) for pid in day["made"])
+            assert (tee.kind, keychain.kind) == ("tee", "print") and tee.status == keychain.status == "ready"
+            assert tee.listing("printify").status == "draft" and Path(keychain.files["pack"]).is_file()
+            asks = [m for m in platforms.shop["whatsapp"] if m.get("type") == "interactive"]
+            assert len(asks) == 2, platforms.shop["whatsapp"]
+            # Publish from WhatsApp (the button) and from Telegram
+            ok1, msg1 = pipe.shop_command("approve", tee.id, {"via": "whatsapp"})
+            ok2, msg2 = pipe.shop_command("approve", keychain.id, {"via": "telegram"})
+            assert ok1 and ok2, (msg1, msg2)
+            live = [store.get_product(pid) for pid in day["made"]]
+            assert all(p.status == "live" for p in live) and set(platforms.shop["catalog"]) == set(day["made"])
+            assert platforms.shop["published"] == [tee.listing("printify").remote_id]
+            posted = []
+            for p in live:
+                promo = pipe.advance(store.get(p.promo_item))
+                assert promo.stage == Stage.PUBLISHED, promo.publishes
+                posted += sorted(promo.published_platforms())
+            pipe.shop_message({"from": "4915112345678", "name": "Lena", "text": f"Hi! (ref {tee.id})",
+                               "kind": "text", "message_id": "wamid.selftest"}, tee.id)
+            assert store.kv_get("shop_leads")[-1]["product_id"] == tee.id
+            margin = tee.specs.get("margin", "")
+            return (f"t-shirt “{tee.title[:40]}” (Printify draft, {margin}) and 3D print “{keychain.title[:36]}” "
+                    f"({len(keychain.checks)} checks, print pack) → approved on WhatsApp + Telegram → Printify live, "
+                    f"Meta catalog ({len(platforms.shop['catalog'])} items), promos posted to {', '.join(posted)}; "
+                    "a customer's WhatsApp became a lead")
+        finally:
+            pipe.secrets = saved
+            sc.enabled = False
 
     def characters():
         from . import cast as cast_mod
@@ -763,6 +810,7 @@ def run(workdir: Path | None = None, config_path: Path = Path("config/channel.ex
         ("Cheaper videos + covers: hybrid/stills, stock footage, thumbnails", cheaper_videos),
         ("Characters: a cast with sheets, voices and references", characters),
         ("Cartoon series: an episode written, voiced, lip-synced and rendered locally", cartoon),
+        ("Shop: trends → a t-shirt + a 3D print → approved → Printify, catalog, promos, leads", shop),
         ("Alerts", alerts),
         ("Daily digest", digest),
         ("Dashboard (all pages + APIs)", dashboard),

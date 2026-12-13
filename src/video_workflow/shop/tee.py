@@ -607,7 +607,8 @@ def check(design: Design, image: Image.Image, colors_by_garment: dict[str, dict[
     checks.append(ProductCheck(name="transparent_background", ok=max(corners) == 0,
                                detail="no background box will be printed" if max(corners) == 0 else "corners are not transparent"))
     small = alpha.resize((W // 10, H // 10))
-    coverage = sum(1 for v in small.getdata() if v > 40) / (small.width * small.height)
+    pixels = getattr(small, "get_flattened_data", small.getdata)()      # Pillow 13 renamed getdata
+    coverage = sum(1 for v in pixels if v > 40) / (small.width * small.height)
     checks.append(ProductCheck(name="ink_coverage", ok=0.03 <= coverage <= 0.55,
                                detail=f"{coverage:.0%} of the print area (3-55 %: visible, not a heavy plastic slab)"))
     box = alpha.getbbox() or (0, 0, 0, 0)

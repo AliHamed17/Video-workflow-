@@ -98,7 +98,9 @@ class VariantPick:
 def pick_variants(variants: list[dict], colors: list[str], sizes: list[str]) -> VariantPick:
     """Choose the provider's variants for the wanted colours × sizes."""
     pick = VariantPick()
-    available = list(dict.fromkeys(str((v.get("options") or {}).get("color", "")) for v in variants))
+    # only colours the provider can print now: a sold-out colour falls through to a synonym, or counts as missing
+    available = list(dict.fromkeys(str((v.get("options") or {}).get("color", "")) for v in variants
+                                   if v.get("is_available") is not False))
     wanted_sizes = {_size(s) for s in sizes}
     seen_sizes: set[str] = set()
     for wanted in colors:

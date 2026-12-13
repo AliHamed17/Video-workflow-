@@ -374,6 +374,8 @@ class CloudSync:
         self.pipeline = pipeline
         self.client = client
         self.store = pipeline.store
+        if getattr(pipeline, "cloud", None) is None:
+            pipeline.cloud = self      # the shop fetches / pushes product files through it
 
     def apply(self, commands: list[dict]) -> list[dict]:
         results = []
